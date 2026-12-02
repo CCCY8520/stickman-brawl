@@ -42,6 +42,7 @@
 
 - **拥有文件**：`src/data/weapons/*.json`、`src/data/items/*.json`、`src/render/weaponArt.ts`（新建）、`docs/weapons.md`（新建）
 - **目标**：按 `src/data/types.ts` 里的 `WeaponDef` / `ItemDef` 写出首批内容，并提供绘制函数。数值参考 `docs/research-mechanics.md` 第 3 节（原作 100 HP 体系）。
+- **参考模板**：`src/systems/weapons/builtin.ts` 里已有 7 把内置武器（主开发调过、能用），JSON 里同 id 会覆盖内置的。可以先照它的数值量级来写。
 - **首批 12 把武器**：pistol 手枪、revolver 左轮、ak AK、sniper 狙击、shotgun 短管霰弹、minigun 加特林、grenade 手雷、rpg 火箭筒、snake 蛇枪、laser_ak 激光 AK、sword 剑、spear 长矛。
   - 每把都要填：`weight`（稀有度）、`body` 尺寸、`grip`、`muzzle`、`ammo`、`fire`（或 `melee`）、`recoil`、`color`。
   - 强武器（狙击、RPG、激光 AK）权重要低。

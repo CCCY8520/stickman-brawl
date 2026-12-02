@@ -7,6 +7,7 @@ import { WeaponSystem } from './systems/WeaponSystem';
 import type { InputSource, PlayerInput } from './core/input/types';
 import { emptyInput } from './core/input/types';
 import type { MapDef, WeaponDef } from './data/types';
+import { mergeWeaponDefs } from './systems/weapons/builtin';
 
 export interface GameOptions {
   maps: MapDef[];
@@ -51,7 +52,8 @@ export class Game {
     for (let i = 0; i < this.playerCount; i++) {
       this.fighters.push(new Fighter(i, this.phys, this.bus, this.map.spawns[i % this.map.spawns.length]));
     }
-    this.weapons = new WeaponSystem(this.phys, this.bus, this.rng, this.opts.weapons);
+    this.weapons?.destroy();
+    this.weapons = new WeaponSystem(this.phys, this.bus, this.rng, mergeWeaponDefs(this.opts.weapons));
     this.weapons.resetRound(this.map);
     this.bus.emit('roundStart', { round: this.rounds.round });
   }

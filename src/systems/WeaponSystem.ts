@@ -1,28 +1,484 @@
-import type { Fighter } from '../entities/stickman/Fighter';
+import { RAPIER } from '../physics/rapier';
+import type { Fighter, PartName } from '../entities/stickman/Fighter';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import type { EventBus } from '../core/events';
+import type { EventBus, GameEvents } from '../core/events';
 import type { Rng } from '../core/rng';
 import type { MapDef, WeaponDef } from '../data/types';
 import type { PlayerInput } from '../core/input/types';
+import { G_ALL, G_PROJECTILE, G_WEAPON, G_WORLD, fighterBit, groups } from '../physics/groups';
+import { Weapon } from './weapons/Weapon';
+
+export const WEAPON_TUNING = {
+  maxLoose: 4,
+  autoPickupRange: 0.75,
+  interactPickupRange: 1.4,
+  throwSpeed: 15,
+  throwSpin: 14,
+  thrownDamage: 40,
+  thrownMinSpeed: 6,
+  thrownKnockback: 6,
+  pickupBlock: 0.5,
+  knockAwayChance: 0.3, // punch/melee hit not on the weapon arm
+  meleeTime: 0.3,
+  meleeActive: [0.05, 0.22] as [number, number],
+  grenadeFuse: 2.2,
+  grenadeRadius: 0.12,
+  rocketArm: 0.08, // s before a rocket can hit its owner's own body (never) / walls
+  tracerTtl: 0.07,
+  blastTtl: 0.35,
+};
+const W = WEAPON_TUNING;
+
+const ALL_FIGHTERS = fighterBit(0) | fighterBit(1) | fighterBit(2) | fighterBit(3);
+/** ray/shape query groups: hit world + every fighter except `owner` */
+const hitGroups = (owner: number) => groups(G_ALL, G_WORLD | (ALL_FIGHTERS & ~(owner >= 0 ? fighterBit(owner) : 0)));
+
+export interface Tracer {
+  x1: number; y1: number; x2: number; y2: number; ttl: number; color: string;
+}
+export interface Projectile {
+  kind: 'rocket' | 'grenade' | 'bullet';
+  def: WeaponDef;
+  owner: number;
+  x: number; y: number; vx: number; vy: number;
+  t: number;
+  body?: InstanceType<typeof RAPIER.RigidBody>; // grenades are real bodies
+  dead: boolean;
+}
+export interface Blast {
+  x: number; y: number; r: number; ttl: number;
+}
 
 /**
- * TODO(M2, core owner): weapons falling from sky, pickup (touch / interact key), throw, fire,
- * hitscan via world.castRay, recoil on the weapon body, ammo -> vanish.
- * Weapon CONTENT lives in src/data/weapons/*.json (task T3) and is loaded via registry below.
+ * M2: weapons fall from the sky, get picked up (auto on touch or interact key), fired, thrown,
+ * knocked out of hands, and vanish when out of ammo.
  */
 export class WeaponSystem {
+  readonly weapons: Weapon[] = [];
+  readonly projectiles: Projectile[] = [];
+  readonly tracers: Tracer[] = [];
+  readonly blasts: Blast[] = [];
+  private spawnT = 0;
+  private map: MapDef | null = null;
+  private pendingHits: GameEvents['hit'][] = [];
+  private unsub: () => void;
+  private fighters: Fighter[] = [];
+
   constructor(
     private phys: PhysicsWorld,
     private bus: EventBus,
     private rng: Rng,
     private defs: WeaponDef[],
-  ) {}
+  ) {
+    this.unsub = bus.on('hit', (e) => this.pendingHits.push(e));
+  }
 
-  resetRound(_map: MapDef): void {}
-  update(_dt: number, _fighters: Fighter[], _inputs: PlayerInput[]): void {
-    void this.phys;
-    void this.bus;
-    void this.rng;
-    void this.defs;
+  destroy(): void {
+    this.unsub();
+  }
+
+  resetRound(map: MapDef): void {
+    this.map = map;
+    this.spawnT = map.weaponSpawns?.firstDrop ?? 4;
+  }
+
+  /** Spawn a weapon by id at a position (debug, tests, map-placed weapons). */
+  spawn(id: string, x: number, y: number, angle = 0): Weapon | null {
+    const def = this.defs.find((d) => d.id === id);
+    if (!def) return null;
+    const w = new Weapon(def, this.phys, x, y, angle);
+    this.weapons.push(w);
+    this.bus.emit('weaponSpawn', { weapon: def.id, x, y });
+    return w;
+  }
+
+  held(f: Fighter): Weapon | undefined {
+    return this.weapons.find((w) => w.holder === f.index && !w.removed);
+  }
+
+  update(dt: number, fighters: Fighter[], inputs: PlayerInput[]): void {
+    this.fighters = fighters;
+    this.updateSpawner(dt);
+    this.processHits();
+
+    for (const f of fighters) {
+      const w = this.held(f);
+      if (w && !f.alive) {
+        this.drop(f, w, 'death');
+        continue;
+      }
+      if (!f.alive) continue;
+      const input = inputs[f.index];
+      if (!input) continue;
+      if (w) this.updateHeld(dt, f, w, input);
+      else this.tryPickup(f, input);
+    }
+
+    for (const w of this.weapons) {
+      if (w.removed) continue;
+      w.pickupBlockT = Math.max(0, w.pickupBlockT - dt);
+      if (w.holder < 0) {
+        if (w.thrownBy >= 0) this.updateThrown(w);
+        if (this.map && w.position.y < this.map.killY - 2) w.destroy();
+      }
+    }
+    this.updateProjectiles(dt);
+
+    for (const t of this.tracers) t.ttl -= dt;
+    for (const b of this.blasts) b.ttl -= dt;
+    prune(this.tracers, (t) => t.ttl > 0);
+    prune(this.blasts, (b) => b.ttl > 0);
+    prune(this.weapons, (w) => !w.removed);
+    prune(this.projectiles, (p) => !p.dead);
+  }
+
+  // ---------------------------------------------------------------- spawning
+  private updateSpawner(dt: number): void {
+    const ws = this.map?.weaponSpawns;
+    if (!ws || this.defs.length === 0) return;
+    this.spawnT -= dt;
+    if (this.spawnT > 0) return;
+    this.spawnT = this.rng.range(ws.interval[0], ws.interval[1]);
+    const loose = this.weapons.filter((w) => w.holder < 0).length;
+    if (loose >= W.maxLoose) return;
+    const pool = ws.pool ? this.defs.filter((d) => ws.pool!.includes(d.id)) : this.defs;
+    if (pool.length === 0) return;
+    const def = this.rng.weighted(pool);
+    const [[x0, y0], [x1, y1]] = ws.area;
+    const t = this.rng.next();
+    const w = this.spawn(def.id, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, this.rng.range(-0.5, 0.5));
+    w?.body.setAngvel(this.rng.range(-3, 3), true);
+  }
+
+  // ---------------------------------------------------------------- pickup / drop / throw
+  private tryPickup(f: Fighter, input: PlayerInput): void {
+    const wants = input.pressed.has('interact');
+    const hand = f.fistPos();
+    const torso = f.position;
+    let best: Weapon | null = null;
+    let bestD = Infinity;
+    for (const w of this.weapons) {
+      if (w.removed || w.holder >= 0) continue;
+      if (w.pickupBlockBy === f.index && w.pickupBlockT > 0) continue;
+      if (w.thrownBy >= 0 && w.speed > W.thrownMinSpeed) continue; // can't catch a flying weapon
+      const p = w.position;
+      const d = Math.min(Math.hypot(p.x - hand.x, p.y - hand.y), Math.hypot(p.x - torso.x, p.y - torso.y));
+      const range = wants ? W.interactPickupRange : W.autoPickupRange;
+      if (d < range && d < bestD) {
+        best = w;
+        bestD = d;
+      }
+    }
+    if (!best) return;
+    best.grab(f.index);
+    f.weapon = { def: best.def };
+    this.bus.emit('pickup', { player: f.index, weapon: best.def.id });
+  }
+
+  private drop(f: Fighter, w: Weapon, reason: 'knocked' | 'death' | 'empty', vx = 0, vy = 2): void {
+    f.weapon = null;
+    f.armOverride = null;
+    if (reason === 'empty') {
+      w.destroy();
+    } else {
+      const v = f.torso.linvel();
+      w.release(v.x + vx, v.y + vy, this.rng.range(-6, 6));
+      w.pickupBlockBy = f.index;
+      w.pickupBlockT = W.pickupBlock;
+    }
+    this.bus.emit('weaponDrop', { player: f.index, weapon: w.def.id, reason });
+  }
+
+  private throwWeapon(f: Fighter, w: Weapon): void {
+    f.weapon = null;
+    f.armOverride = null;
+    const v = f.torso.linvel();
+    w.release(v.x + f.aim.x * W.throwSpeed, v.y + f.aim.y * W.throwSpeed + 1.5, -f.facing * W.throwSpin);
+    w.thrownBy = f.index;
+    w.thrownHit.clear();
+    w.pickupBlockBy = f.index;
+    w.pickupBlockT = W.pickupBlock;
+    this.bus.emit('throw', { player: f.index, weapon: w.def.id });
+  }
+
+  private updateThrown(w: Weapon): void {
+    if (w.speed < W.thrownMinSpeed) {
+      if (w.speed < 2) w.thrownBy = -1;
+      return;
+    }
+    const shape = w.collider.shape;
+    const found = this.queryFighters(w.position, w.angle, shape, w.thrownBy, w.thrownHit);
+    const v = w.body.linvel();
+    const sp = Math.hypot(v.x, v.y) || 1;
+    for (const { f, part } of found) {
+      w.thrownHit.add(f.index);
+      const kb = W.thrownKnockback;
+      f.takeHit(w.thrownBy, W.thrownDamage, { x: (v.x / sp) * kb, y: (v.y / sp) * kb + 1 }, w.position, part, 'thrown');
+      w.body.setLinvel({ x: v.x * 0.3, y: v.y * 0.3 }, true);
+    }
+  }
+
+  /** Knock weapons out of hands when hit on the weapon arm (or by chance) with punches/melee. */
+  private processHits(): void {
+    const hits = this.pendingHits;
+    this.pendingHits = [];
+    for (const h of hits) {
+      if (h.blocked || (h.source !== 'punch' && h.source !== 'melee' && h.source !== 'thrown')) continue;
+      const victim = this.fighters.find((f) => f.index === h.victim);
+      if (!victim?.alive) continue;
+      const w = this.held(victim);
+      if (!w) continue;
+      if ((h.part && victim.isFrontArm(h.part)) || this.rng.next() < W.knockAwayChance) {
+        const dir = Math.sign(victim.position.x - h.x) || 1;
+        this.drop(victim, w, 'knocked', dir * 4, 4);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- held weapon
+  private updateHeld(dt: number, f: Fighter, w: Weapon, input: PlayerInput): void {
+    w.cooldown = Math.max(0, w.cooldown - dt);
+    // weapon angle follows the physical forearm (wobble + recoil feel like Stick Fight)
+    const fore = f.parts.get(f.facing > 0 ? 'lowerArmR' : 'lowerArmL')!.body;
+    const angle = fore.rotation() - Math.PI / 2;
+    w.holdAt(f.fistPos(), angle, f.facing);
+
+    if (input.pressed.has('interact')) {
+      this.throwWeapon(f, w);
+      return;
+    }
+    const def = w.def;
+    if (def.kind === 'melee') {
+      this.updateMelee(dt, f, w, input);
+      return;
+    }
+    const fire = def.fire;
+    if (!fire) return;
+    let trigger = false;
+    if (fire.mode === 'auto') trigger = input.held.has('attack');
+    else if (fire.mode === 'burst') {
+      if (input.pressed.has('attack') && w.burstLeft === 0) w.burstLeft = fire.burst ?? 3;
+      trigger = w.burstLeft > 0;
+    } else trigger = input.pressed.has('attack');
+    if (!trigger || w.cooldown > 0 || w.ammo <= 0) return;
+
+    w.cooldown = fire.cooldown;
+    if (w.burstLeft > 0) w.burstLeft--;
+    w.ammo--;
+    if (def.kind === 'throwable') this.launchGrenade(f, w);
+    else this.shoot(f, w, angle);
+    if (w.ammo <= 0) this.drop(f, w, 'empty');
+  }
+
+  private shoot(f: Fighter, w: Weapon, angle: number): void {
+    const def = w.def;
+    const fire = def.fire!;
+    const [mx, my] = def.muzzle ?? [def.body.w / 2, 0];
+    const muzzle = w.toWorld(mx, my);
+    const pellets = fire.pellets ?? 1;
+    const spread = ((fire.spreadDeg ?? 0) * Math.PI) / 180;
+    this.bus.emit('fire', { player: f.index, weapon: def.id, x: muzzle.x, y: muzzle.y });
+
+    for (let i = 0; i < pellets; i++) {
+      const a = angle + (pellets > 1 ? spread * (i / (pellets - 1) - 0.5) + this.rng.range(-0.03, 0.03) : this.rng.range(-spread / 2, spread / 2));
+      const dir = { x: Math.cos(a), y: Math.sin(a) };
+      if (fire.projectile === 'rocket' || fire.projectile === 'bullet' || fire.projectile === 'snake') {
+        const sp = fire.speed ?? 20;
+        this.projectiles.push({
+          kind: fire.projectile === 'rocket' ? 'rocket' : 'bullet', def, owner: f.index,
+          x: muzzle.x, y: muzzle.y, vx: dir.x * sp, vy: dir.y * sp, t: 0, dead: false,
+        });
+      } else {
+        this.hitscan(f.index, muzzle, dir, fire.range ?? 30, fire.damage, fire.knockback, def.color ?? '#ffe08a');
+      }
+    }
+    // recoil: push the shooter + kick the forearm up
+    const r = def.recoil;
+    if (r) {
+      const back = { x: -Math.cos(angle) * r.impulse, y: -Math.sin(angle) * r.impulse };
+      f.torso.applyImpulse({ x: back.x * 0.6, y: back.y * 0.6 }, true);
+      const fore = f.parts.get(f.facing > 0 ? 'lowerArmR' : 'lowerArmL')!.body;
+      fore.applyImpulse({ x: back.x * 0.15, y: back.y * 0.15 }, true);
+      fore.applyTorqueImpulse((r.torque ?? 0) * 0.02 * f.facing, true);
+    }
+  }
+
+  private hitscan(owner: number, from: { x: number; y: number }, dir: { x: number; y: number }, range: number, damage: number, knockback: number, color: string): void {
+    const ray = new RAPIER.Ray(from, dir);
+    const hit = this.phys.world.castRay(ray, range, true, undefined, hitGroups(owner));
+    const toi = hit ? hit.timeOfImpact : range;
+    const end = { x: from.x + dir.x * toi, y: from.y + dir.y * toi };
+    this.tracers.push({ x1: from.x, y1: from.y, x2: end.x, y2: end.y, ttl: W.tracerTtl, color });
+    if (!hit) return;
+    const tag = this.phys.tagOf(hit.collider);
+    if (tag?.kind !== 'fighter') return;
+    const victim = this.fighters.find((x) => x.index === tag.owner);
+    victim?.takeHit(owner, damage, { x: dir.x * knockback, y: dir.y * knockback }, end, tag.part as PartName, 'bullet');
+  }
+
+  private updateMelee(dt: number, f: Fighter, w: Weapon, input: PlayerInput): void {
+    const m = w.def.melee!;
+    if (w.swingT < 0) {
+      f.armOverride = null;
+      if (input.pressed.has('attack') && w.cooldown <= 0) {
+        w.swingT = 0;
+        w.swingHit.clear();
+        w.ammo--;
+        if (m.lunge) f.torso.applyImpulse({ x: f.aim.x * m.lunge, y: f.aim.y * m.lunge * 0.5 }, true);
+        const p = w.toWorld(w.def.body.w / 2, 0);
+        this.bus.emit('melee', { player: f.index, weapon: w.def.id, x: p.x, y: p.y });
+      }
+      return;
+    }
+    w.swingT += dt;
+    const k = Math.min(1, w.swingT / W.meleeTime);
+    const pointAng = f.aimAngle + f.facing * (1.4 - 2.4 * k);
+    f.armOverride = pointAng + Math.PI / 2;
+    if (w.swingT >= W.meleeActive[0] && w.swingT <= W.meleeActive[1]) {
+      const found = this.queryFighters(w.position, w.angle, w.collider.shape, f.index, w.swingHit);
+      for (const { f: victim, part } of found) {
+        w.swingHit.add(victim.index);
+        victim.takeHit(f.index, m.damage, { x: f.aim.x * m.knockback, y: f.aim.y * m.knockback + 2 }, w.toWorld(w.def.body.w / 2, 0), part, 'melee');
+      }
+    }
+    if (w.swingT >= W.meleeTime) {
+      w.swingT = -1;
+      w.cooldown = 0.12;
+      f.armOverride = null;
+      if (w.ammo <= 0) this.drop(f, w, 'empty');
+    }
+  }
+
+  /** Fighters overlapping a shape (excluding `exclude` and those in `skip`). Collected outside the Rapier callback. */
+  private queryFighters(
+    pos: { x: number; y: number },
+    angle: number,
+    shape: InstanceType<typeof RAPIER.Shape>,
+    exclude: number,
+    skip: Set<number>,
+  ): { f: Fighter; part: PartName }[] {
+    const hits = new Map<number, PartName>();
+    this.phys.world.intersectionsWithShape(pos, angle, shape, (c) => {
+      const tag = this.phys.tagOf(c);
+      if (tag?.kind === 'fighter' && tag.owner !== exclude && !skip.has(tag.owner!) && !hits.has(tag.owner!)) {
+        hits.set(tag.owner!, tag.part as PartName);
+      }
+      return true;
+    });
+    const out: { f: Fighter; part: PartName }[] = [];
+    for (const [idx, part] of hits) {
+      const f = this.fighters.find((x) => x.index === idx);
+      if (f?.alive) out.push({ f, part });
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- projectiles & explosions
+  private launchGrenade(f: Fighter, w: Weapon): void {
+    const fire = w.def.fire!;
+    const hand = f.fistPos();
+    const sp = fire.speed ?? 12;
+    const v = f.torso.linvel();
+    const body = this.phys.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(hand.x + f.aim.x * 0.3, hand.y + f.aim.y * 0.3)
+        .setLinvel(v.x + f.aim.x * sp, v.y + f.aim.y * sp + 3).setCcdEnabled(true),
+    );
+    const col = this.phys.world.createCollider(
+      RAPIER.ColliderDesc.ball(W.grenadeRadius).setDensity(4).setRestitution(0.45).setFriction(0.6)
+        .setCollisionGroups(groups(G_PROJECTILE, G_WORLD | G_WEAPON | (ALL_FIGHTERS & ~fighterBit(f.index)))),
+      body,
+    );
+    this.phys.tag(col, { kind: 'projectile', owner: f.index });
+    const p = body.translation();
+    this.projectiles.push({ kind: 'grenade', def: w.def, owner: f.index, x: p.x, y: p.y, vx: 0, vy: 0, t: 0, body, dead: false });
+    this.bus.emit('throw', { player: f.index, weapon: w.def.id });
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (const p of this.projectiles) {
+      if (p.dead) continue;
+      p.t += dt;
+      if (p.kind === 'grenade') {
+        const t = p.body!.translation();
+        p.x = t.x;
+        p.y = t.y;
+        if (p.t >= W.grenadeFuse) this.detonate(p);
+        continue;
+      }
+      // straight-line projectile, swept with a ray each step
+      const sp = Math.hypot(p.vx, p.vy);
+      const dir = { x: p.vx / sp, y: p.vy / sp };
+      const hit = this.phys.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y }, dir), sp * dt, true, undefined, hitGroups(p.owner));
+      if (hit) {
+        p.x += dir.x * hit.timeOfImpact;
+        p.y += dir.y * hit.timeOfImpact;
+        if (p.kind === 'rocket') this.detonate(p);
+        else {
+          const tag = this.phys.tagOf(hit.collider);
+          if (tag?.kind === 'fighter') {
+            const fire = p.def.fire!;
+            this.fighters.find((x) => x.index === tag.owner)?.takeHit(p.owner, fire.damage, { x: dir.x * fire.knockback, y: dir.y * fire.knockback }, p, tag.part as PartName, 'bullet');
+          }
+          p.dead = true;
+        }
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.t > 5 || (this.map && p.y < this.map.killY)) p.dead = true;
+    }
+  }
+
+  private detonate(p: Projectile): void {
+    p.dead = true;
+    if (p.body) {
+      this.phys.removeBody(p.body);
+      p.body = undefined;
+    }
+    const ex = p.def.fire?.explosion;
+    if (ex) this.explode(p.x, p.y, ex.radius, ex.damage, ex.impulse, p.owner);
+  }
+
+  /** Radial damage (linear falloff) + impulse on every dynamic body in range. */
+  explode(x: number, y: number, radius: number, damage: number, impulse: number, owner: number): void {
+    const center = { x, y };
+    const bodies = new Map<number, InstanceType<typeof RAPIER.RigidBody>>();
+    const closest = new Map<number, { d: number; part: PartName }>();
+    this.phys.world.intersectionsWithShape(center, 0, new RAPIER.Ball(radius), (c) => {
+      const b = c.parent();
+      if (b && b.isDynamic()) bodies.set(b.handle, b);
+      const tag = this.phys.tagOf(c);
+      if (tag?.kind === 'fighter' && b) {
+        const t = b.translation();
+        const d = Math.hypot(t.x - x, t.y - y);
+        const prev = closest.get(tag.owner!);
+        if (!prev || d < prev.d) closest.set(tag.owner!, { d, part: tag.part as PartName });
+      }
+      return true;
+    }, undefined, groups(G_ALL, G_ALL & ~G_WORLD));
+    for (const b of bodies.values()) {
+      const t = b.translation();
+      const dx = t.x - x;
+      const dy = t.y - y;
+      const d = Math.hypot(dx, dy) || 0.01;
+      const k = Math.max(0, 1 - d / radius);
+      const m = b.mass();
+      b.applyImpulse({ x: (dx / d) * impulse * k * m * 0.5, y: ((dy / d) * impulse * k + impulse * 0.3 * k) * m * 0.5 }, true);
+    }
+    for (const [idx, { d, part }] of closest) {
+      const f = this.fighters.find((x) => x.index === idx);
+      if (!f?.alive) continue;
+      const k = Math.max(0.15, 1 - d / radius);
+      f.takeHit(owner, Math.round(damage * k), { x: 0, y: 0 }, center, part === 'head' ? 'torso' : part, 'explosion');
+    }
+    this.blasts.push({ x, y, r: radius, ttl: W.blastTtl });
+    this.bus.emit('explosion', { x, y, radius });
   }
 }
+
+function prune<T>(arr: T[], keep: (t: T) => boolean): void {
+  let j = 0;
+  for (let i = 0; i < arr.length; i++) if (keep(arr[i])) arr[j++] = arr[i];
+  arr.length = j;
+}
+

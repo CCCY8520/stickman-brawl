@@ -14,10 +14,12 @@ export const TUNING = {
   moveSpeed: 6.2, groundAccel: 55, airAccel: 22,
   jumpSpeed: 9.5, airJumps: 1, coyote: 0.08,
   // joint PD (stiffness, damping) and motor force cap
-  legK: 260, legD: 14, legMax: 220,
-  armK: 160, armD: 9, armMax: 140,
-  punchK: 900, punchD: 25, punchMax: 900,
-  neckK: 80, neckD: 4,
+  legK: 600, legD: 40, legMax: 2000,
+  // NOTE: Rapier motors are acceleration-based; gravity sag needs k in the thousands for accurate aim
+  armK: 1600, armD: 75, armMax: 5000,
+  punchK: 4000, punchD: 120, punchMax: 10000,
+  armAssistKp: 900, armAssistKd: 50, // world-space PD on aiming arm (accel units)
+  neckK: 300, neckD: 30,
   // combat
   punchTime: 0.22, punchActive: [0.04, 0.16] as [number, number], punchCooldown: 0.12,
   punchDamage: 12, punchKnockback: 7, punchSelfPush: 1.5,

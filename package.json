@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
-    "sim": "esbuild scripts/sim.ts --bundle --platform=node --format=esm --outfile=.sim/sim.mjs --log-level=warning && node .sim/sim.mjs"
+    "sim": "esbuild scripts/sim.ts --bundle --platform=node --format=esm --outfile=.sim/sim.mjs --log-level=warning && node .sim/sim.mjs",
+    "sim:weapons": "esbuild scripts/sim-weapons.ts --bundle --platform=node --format=esm --outfile=.sim/sim-weapons.mjs --log-level=warning && node .sim/sim-weapons.mjs",
+    "fuzz": "esbuild scripts/fuzz.ts --bundle --platform=node --format=esm --outfile=.sim/fuzz.mjs --log-level=warning && node .sim/fuzz.mjs"
   },
   "dependencies": {
     "@dimforge/rapier2d-deterministic-compat": "0.21.0"

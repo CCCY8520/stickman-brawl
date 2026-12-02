@@ -44,6 +44,7 @@ export class CanvasRenderer {
     }
 
     for (const f of game.fighters) this.drawFighter(f);
+    this.drawWeapons(game);
     for (const o of this.overlays) o(ctx, cam, game);
     this.drawHud(game);
   }
@@ -80,6 +81,59 @@ export class CanvasRenderer {
     }
   }
 
+  /** Placeholder weapon art (rectangles). Task T3 provides render/weaponArt.ts to replace this. */
+  private drawWeapons(game: Game): void {
+    const { ctx, cam } = this;
+    const ws = game.weapons;
+    for (const w of ws.weapons) {
+      const p = w.position;
+      const { w: bw, h: bh } = w.def.body;
+      ctx.save();
+      ctx.translate(cam.x(p.x), cam.y(p.y));
+      ctx.rotate(-w.angle);
+      ctx.fillStyle = w.def.color ?? '#ccc';
+      ctx.fillRect(-cam.len(bw / 2), -cam.len(bh / 2), cam.len(bw), cam.len(bh));
+      if (w.def.muzzle) {
+        ctx.fillStyle = '#111';
+        const [mx] = w.def.muzzle;
+        ctx.fillRect(cam.len(mx - 0.06), -cam.len(0.03), cam.len(0.06), cam.len(0.06));
+      }
+      ctx.restore();
+      if (w.holder < 0 && w.thrownBy < 0) {
+        // floating label so players know what it is
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.font = `${Math.max(10, cam.len(0.3))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(w.def.name, cam.x(p.x), cam.y(p.y + 0.35));
+      }
+    }
+    ctx.lineCap = 'round';
+    for (const t of ws.tracers) {
+      ctx.strokeStyle = t.color;
+      ctx.globalAlpha = Math.min(1, t.ttl / 0.07);
+      ctx.lineWidth = cam.len(0.05);
+      ctx.beginPath();
+      ctx.moveTo(cam.x(t.x1), cam.y(t.y1));
+      ctx.lineTo(cam.x(t.x2), cam.y(t.y2));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    for (const p of ws.projectiles) {
+      ctx.fillStyle = p.kind === 'grenade' ? '#5c7c3a' : p.kind === 'rocket' ? '#e0e0e0' : '#ffe08a';
+      ctx.beginPath();
+      ctx.arc(cam.x(p.x), cam.y(p.y), cam.len(p.kind === 'bullet' ? 0.06 : 0.13), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const b of ws.blasts) {
+      const k = b.ttl / 0.35;
+      ctx.fillStyle = `rgba(255,170,60,${0.5 * k})`;
+      ctx.beginPath();
+      ctx.arc(cam.x(b.x), cam.y(b.y), cam.len(b.r * (1.1 - k * 0.4)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   private drawHud(game: Game): void {
     const { ctx, canvas } = this;
     const pad = 16 * (window.devicePixelRatio || 1);
@@ -97,7 +151,9 @@ export class CanvasRenderer {
       ctx.fillRect(x, y, (barW * Math.max(0, f.hp)) / 100, barH);
       ctx.fillStyle = '#fff';
       ctx.textAlign = right ? 'right' : 'left';
-      ctx.fillText(`P${i + 1}  ★${game.rounds.scores[i]}`, right ? x + barW : x, y + barH + 4);
+      const held = game.weapons.held(f);
+      const wtxt = held ? `  ${held.def.name} ${held.ammo}` : '';
+      ctx.fillText(`P${i + 1}  ★${game.rounds.scores[i]}${wtxt}`, right ? x + barW : x, y + barH + 4);
     });
 
     const r = game.rounds;

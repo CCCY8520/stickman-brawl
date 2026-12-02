@@ -18,7 +18,9 @@ src/
     tuning.ts              所有手感参数
   systems/
     RoundSystem.ts         倒计时 → 战斗 → 回合结束 → 换图；先到 N 胜
-    WeaponSystem.ts        （M2 待实现）武器掉落/拾取/射击/投掷
+    WeaponSystem.ts        M2：武器掉落/拾取/射击(hitscan+弹丸)/投掷/近战/爆炸/打落
+    weapons/Weapon.ts      武器实体：地上=动态刚体，手持=运动学刚体跟手，扔出=动态+伤害
+    weapons/builtin.ts     内置 7 把兜底武器；data/weapons/*.json 同 id 覆盖
   data/
     types.ts               数据契约：MapDef / WeaponDef / ItemDef / HazardDef
     registry.ts            import.meta.glob 自动加载 data/{maps,weapons,items}/*.json
@@ -40,10 +42,21 @@ src/
 - 音频、特效、UI 只订阅 `game.bus` 事件或读 `game` 状态，不改模拟。
 - 玩家数组从一开始按 4 人设计；P1–P4 颜色见 `PLAYER_COLORS`。
 
+## 测试脚本
+
+- `npm run sim`：两人站立/走/跳/出拳/格挡回归
+- `npm run sim:weapons`：每把内置武器拾取并命中对手，失败退出码 1
+- `npm run fuzz [人数]`：随机输入跑 240 秒游戏时间，不能抛异常（也是性能基准）
+
+## 物理注意事项
+
+- Rapier 关节马达只相对父刚体发力，会被重力压弯；瞄准用的手臂额外加世界坐标 PD 力矩（`Fighter.assist`）。
+- 手持武器的方向取自前臂实际角度，后坐力作用在前臂和躯干上，所以有原作那种晃动和抬枪。
+
 ## 里程碑
 
 - **M1（当前）** 站立/走/跳/二段跳/出拳/格挡/受击/死亡/掉出地图/回合制 ✅ 骨架
-- **M2** WeaponSystem：武器从天而降、拾取/投掷/打落、hitscan、后坐力、弹药耗尽消失
+- **M2** WeaponSystem：武器从天而降、拾取/投掷/打落、hitscan、后坐力、弹药耗尽消失 ✅（PR m2-weapons）
 - **M3** 多地图轮换、机关（尖刺/锯片/岩浆/爆炸桶）、单向平台
 - **M4** 首批 12 把武器 + 道具，打击感
 - **M5** 手柄 3–4 人、改键页、部署
