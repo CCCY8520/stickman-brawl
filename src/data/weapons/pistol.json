@@ -1,0 +1,20 @@
+{
+  "id": "pistol",
+  "name": "手枪",
+  "kind": "gun",
+  "weight": 20,
+  "body": { "shape": "box", "w": 0.42, "h": 0.14, "density": 4 },
+  "grip": [-0.13, -0.09],
+  "muzzle": [0.22, 0.02],
+  "ammo": 15,
+  "fire": {
+    "mode": "semi",
+    "cooldown": 0.28,
+    "projectile": "hitscan",
+    "range": 18,
+    "damage": 32,
+    "knockback": 4
+  },
+  "recoil": { "impulse": 0.35, "torque": 0.05 },
+  "color": "#c9d1e0"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "sword",
+  "name": "剑",
+  "kind": "melee",
+  "weight": 13,
+  "body": { "shape": "capsule", "w": 1.1, "h": 0.1, "density": 2.5 },
+  "grip": [-0.45, 0],
+  "muzzle": [0.55, 0],
+  "ammo": 25,
+  "melee": { "damage": 68, "knockback": 9, "lunge": 3.5, "reflectsBullets": true },
+  "recoil": { "impulse": 0, "torque": 0 },
+  "color": "#d7dde8"
+}

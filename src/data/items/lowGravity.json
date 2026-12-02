@@ -1,0 +1,9 @@
+{
+  "id": "lowGravity",
+  "name": "低重力",
+  "weight": 12,
+  "effect": "lowGravity",
+  "duration": 8,
+  "params": { "gravityScale": 0.45 },
+  "color": "#b48cff"
+}

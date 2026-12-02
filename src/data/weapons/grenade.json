@@ -1,0 +1,22 @@
+{
+  "id": "grenade",
+  "name": "手雷",
+  "kind": "throwable",
+  "weight": 14,
+  "body": { "shape": "box", "w": 0.18, "h": 0.22, "density": 8 },
+  "grip": [0, 0],
+  "muzzle": [0.1, 0],
+  "ammo": 1,
+  "fire": {
+    "mode": "semi",
+    "cooldown": 1.2,
+    "projectile": "grenade",
+    "speed": 13,
+    "range": 16,
+    "damage": 8,
+    "knockback": 3,
+    "explosion": { "radius": 3.2, "damage": 55, "impulse": 12 }
+  },
+  "recoil": { "impulse": 0.2, "torque": 0.05 },
+  "color": "#6f8f5a"
+}

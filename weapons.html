@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>武器预览 · 火柴人大乱斗</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #14161c;
+        --panel: #1b1e27;
+        --line: #2c3242;
+        --text: #e6e9f0;
+        --muted: #8b93a7;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 50% 0%, #232838 0%, var(--bg) 55%);
+        color: var(--text);
+        font-family: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+      }
+      header, main { width: min(1200px, 100%); margin: 0 auto; padding: 0 20px; }
+      header { padding-top: 28px; padding-bottom: 14px; }
+      h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: 0.04em; }
+      header p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+      code { color: #ffd23f; }
+      canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--panel);
+      }
+      #items {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 10px;
+        margin: 16px 0 36px;
+      }
+      .item {
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--c, #fff);
+        border-radius: 10px;
+        background: #1b1e27cc;
+        padding: 10px 12px;
+      }
+      .item strong { display: block; font-size: 14px; margin-bottom: 4px; }
+      .item span { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>武器预览 · 12 把首批武器</h1>
+      <p>
+        数据来自 <code>src/data/weapons/*.json</code>，剪影由 <code>src/render/weaponArt.ts</code> 绘制。
+        运行 <code>npm run dev</code> 后打开 <code>/weapons.html</code>。数值与设计意图见 <code>docs/weapons.md</code>。
+      </p>
+    </header>
+    <main>
+      <canvas id="preview"></canvas>
+      <section id="items" aria-label="道具"></section>
+    </main>
+
+    <script type="module">
+      import { WEAPONS, ITEMS } from '/src/data/registry';
+      import { drawWeapon } from '/src/render/weaponArt';
+      import { Camera } from '/src/render/Camera';
+
+      const W = 1200;
+      const H = 870;
+      const COLS = 3;
+      const CELL_W = W / COLS;
+      const CELL_H = 200;
+      const TOP = 70;
+      const SCALE = 112; // 预览用：像素 / 米
+
+      const canvas = document.getElementById('preview');
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const cam = new Camera();
+      cam.fit(W, H, W / SCALE, H / SCALE);
+
+      function dps(def) {
+        if (def.melee) return def.melee.damage / 0.5;
+        if (!def.fire) return 0;
+        const direct = def.fire.damage * (def.fire.pellets ?? 1);
+        const explosion = def.fire.explosion?.damage ?? 0;
+        return (direct + explosion) / def.fire.cooldown;
+      }
+
+      function draw() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#14161c';
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '600 13px system-ui, "Microsoft YaHei", sans-serif';
+        ctx.fillStyle = '#8b93a7';
+        ctx.fillText('枪口统一朝右；flip=true 时整体镜像。所有剪影均为 Canvas 路径，无贴图。', W / 2, 32);
+
+        WEAPONS.forEach((def, i) => {
+          const col = i % COLS;
+          const row = Math.floor(i / COLS);
+          const left = col * CELL_W;
+          const top = TOP + row * CELL_H;
+          const cx = left + CELL_W / 2;
+          const cy = top + 92;
+
+          ctx.fillStyle = '#1b1e27';
+          ctx.fillRect(left + 3, top + 3, CELL_W - 6, CELL_H - 6);
+          ctx.strokeStyle = '#2c3242';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(left + 3.5, top + 3.5, CELL_W - 7, CELL_H - 7);
+
+          // 让世界坐标正好落在单元格中心：cam.y(wy) = H - wy * scale。
+          drawWeapon(ctx, cam, def, cx / SCALE, (H - cy) / SCALE, -0.08, false);
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '600 15px system-ui, "Microsoft YaHei", sans-serif';
+          ctx.fillStyle = '#e6e9f0';
+          ctx.fillText(`${def.name}`, cx, top + 150);
+          ctx.font = '12px system-ui, "Microsoft YaHei", sans-serif';
+          ctx.fillStyle = '#8b93a7';
+          ctx.fillText(
+            `${def.id} · ${def.kind} · 弹药 ${def.ammo} · DPS ${dps(def).toFixed(1)} · 权重 ${def.weight}`,
+            cx,
+            top + 172,
+          );
+        });
+      }
+
+      function renderItems() {
+        const root = document.getElementById('items');
+        for (const it of ITEMS) {
+          const el = document.createElement('div');
+          el.className = 'item';
+          el.style.setProperty('--c', it.color ?? '#fff');
+          const name = document.createElement('strong');
+          name.textContent = `${it.name}（${it.id}）`;
+          const meta = document.createElement('span');
+          const params = Object.entries(it.params ?? {})
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(' · ');
+          meta.textContent = `效果 ${it.effect} · 权重 ${it.weight}${
+            it.duration === undefined ? '' : ` · ${it.duration}s`
+          }${params ? ` · ${params}` : ''}`;
+          el.append(name, meta);
+          root.append(el);
+        }
+      }
+
+      draw();
+      renderItems();
+    </script>
+  </body>
+</html>
