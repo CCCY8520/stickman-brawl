@@ -1,0 +1,364 @@
+import { RAPIER } from '../../physics/rapier';
+import type { Body, Collider, PhysicsWorld } from '../../physics/PhysicsWorld';
+import { fighterGroups, QUERY_WORLD_ONLY } from '../../physics/groups';
+import type { PlayerInput } from '../../core/input/types';
+import type { EventBus } from '../../core/events';
+import { TUNING as T } from './tuning';
+
+type RevJoint = InstanceType<typeof RAPIER.RevoluteImpulseJoint>;
+
+export type PartName =
+  | 'torso' | 'head'
+  | 'thighL' | 'shinL' | 'thighR' | 'shinR'
+  | 'upperArmL' | 'lowerArmL' | 'upperArmR' | 'lowerArmR';
+
+export interface Part {
+  name: PartName;
+  body: Body;
+  collider: Collider;
+  halfLen: number; // capsule half segment (0 for head)
+  radius: number;
+}
+
+type JointName = 'neck' | 'hipL' | 'kneeL' | 'hipR' | 'kneeR' | 'shoulderL' | 'elbowL' | 'shoulderR' | 'elbowR';
+
+export const PLAYER_COLORS = ['#ff5a5a', '#4fa8ff', '#5ee07a', '#ffd23f'];
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/**
+ * Active-ragdoll stickman (Stick Fight / TABS style):
+ *  - "puppet string" upward force on torso when a ray from the hip hits ground
+ *  - PD torque keeping torso upright
+ *  - joint motors (Rapier built-in PD) pose limbs; force caps make it soft
+ *  - arms aim with 8-direction input
+ */
+export class Fighter {
+  readonly parts = new Map<PartName, Part>();
+  private joints = new Map<JointName, RevJoint>();
+  hp = T.hp;
+  alive = true;
+  facing: 1 | -1 = 1;
+  aim = { x: 1, y: 0 };
+  grounded = false;
+  blocking = false;
+  stun = 0;
+  private airJumpsLeft = T.airJumps;
+  private sinceGrounded = 0;
+  private walkPhase = 0;
+  private punchT = -1;
+  private punchCd = 0;
+  private punchHit = new Set<number>();
+  private totalMass = 0;
+  /** Held weapon id (WeaponSystem owns the actual weapon object). */
+  weapon: unknown = null;
+
+  constructor(
+    readonly index: number,
+    private phys: PhysicsWorld,
+    private bus: EventBus,
+    spawn: [number, number],
+  ) {
+    this.build(spawn[0], spawn[1]);
+    this.facing = spawn[0] < 16 ? 1 : -1;
+    this.aim = { x: this.facing, y: 0 };
+  }
+
+  get color(): string {
+    return PLAYER_COLORS[this.index % PLAYER_COLORS.length];
+  }
+  get torso(): Body {
+    return this.parts.get('torso')!.body;
+  }
+  get position(): { x: number; y: number } {
+    return this.torso.translation();
+  }
+
+  // ---------- construction ----------
+  private build(x: number, footY: number): void {
+    const w = this.phys.world;
+    const hipY = footY + T.thighLen + T.shinLen + T.limbR;
+    const grp = fighterGroups(this.index);
+
+    const mk = (name: PartName, cx: number, cy: number, halfLen: number, radius: number) => {
+      const body = w.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic().setTranslation(cx, cy).setAngularDamping(1.5).setLinearDamping(0.2),
+      );
+      const desc = halfLen > 0 ? RAPIER.ColliderDesc.capsule(halfLen, radius) : RAPIER.ColliderDesc.ball(radius);
+      const collider = w.createCollider(
+        desc.setDensity(T.density).setFriction(name.startsWith('shin') ? 1.2 : 0.4).setCollisionGroups(grp),
+        body,
+      );
+      this.phys.tag(collider, { kind: 'fighter', owner: this.index, part: name });
+      this.parts.set(name, { name, body, collider, halfLen, radius });
+      this.totalMass += body.mass();
+    };
+
+    const shoulderY = hipY + T.torsoLen - 0.05;
+    mk('torso', x, hipY + T.torsoLen / 2, T.torsoLen / 2, T.torsoR);
+    mk('head', x, hipY + T.torsoLen + T.headR + 0.02, 0, T.headR);
+    for (const s of ['L', 'R'] as const) {
+      mk(`thigh${s}`, x, hipY - T.thighLen / 2, T.thighLen / 2, T.limbR);
+      mk(`shin${s}`, x, hipY - T.thighLen - T.shinLen / 2, T.shinLen / 2, T.limbR);
+      mk(`upperArm${s}`, x, shoulderY - T.upperArmLen / 2, T.upperArmLen / 2, T.limbR * 0.9);
+      mk(`lowerArm${s}`, x, shoulderY - T.upperArmLen - T.lowerArmLen / 2, T.lowerArmLen / 2, T.limbR * 0.9);
+    }
+
+    const j = (name: JointName, a: PartName, aAnchor: number, b: PartName, bAnchor: number, limits?: [number, number]) => {
+      const data = RAPIER.JointData.revolute({ x: 0, y: aAnchor }, { x: 0, y: bAnchor });
+      if (limits) {
+        data.limitsEnabled = true;
+        data.limits = limits;
+      }
+      const joint = w.createImpulseJoint(data, this.parts.get(a)!.body, this.parts.get(b)!.body, true) as RevJoint;
+      joint.setContactsEnabled(false);
+      this.joints.set(name, joint);
+    };
+    const ht = T.torsoLen / 2;
+    j('neck', 'torso', ht + 0.02, 'head', -T.headR, [-0.6, 0.6]);
+    for (const s of ['L', 'R'] as const) {
+      j(`hip${s}`, 'torso', -ht, `thigh${s}`, T.thighLen / 2, [-1.9, 1.9]);
+      j(`knee${s}`, `thigh${s}`, -T.thighLen / 2, `shin${s}`, T.shinLen / 2, [-2.5, 2.5]);
+      j(`shoulder${s}`, 'torso', ht - 0.05, `upperArm${s}`, T.upperArmLen / 2);
+      j(`elbow${s}`, `upperArm${s}`, -T.upperArmLen / 2, `lowerArm${s}`, T.lowerArmLen / 2, [-2.6, 2.6]);
+    }
+  }
+
+  destroy(): void {
+    for (const p of this.parts.values()) this.phys.removeBody(p.body); // joints removed with bodies
+    this.parts.clear();
+    this.joints.clear();
+  }
+
+  // ---------- per-step control ----------
+  update(dt: number, input: PlayerInput, others: Fighter[]): void {
+    if (!this.alive) return;
+    this.stun = Math.max(0, this.stun - dt);
+    this.punchCd = Math.max(0, this.punchCd - dt);
+    const h = input.held;
+    const p = input.pressed;
+    const controllable = this.stun <= 0;
+
+    // aim (8-dir): direction keys; horizontal defaults to facing
+    const mx = (h.has('right') ? 1 : 0) - (h.has('left') ? 1 : 0);
+    const my = (h.has('up') ? 1 : 0) - (h.has('down') ? 1 : 0);
+    if (mx !== 0) this.facing = mx > 0 ? 1 : -1;
+    const ax = mx !== 0 ? mx : my !== 0 ? 0 : this.facing;
+    const len = Math.hypot(ax, my) || 1;
+    this.aim = { x: ax / len, y: my / len };
+
+    this.groundCheck(dt);
+    this.stand(dt, controllable);
+    if (controllable) this.move(dt, mx, p.has('up'));
+
+    this.blocking = controllable && h.has('block') && this.punchT < 0;
+    if (controllable && p.has('attack') && this.punchT < 0 && this.punchCd <= 0 && !this.blocking && !this.weapon) {
+      this.punchT = 0;
+      this.punchHit.clear();
+      const fist = this.fistPos();
+      this.bus.emit('punch', { player: this.index, x: fist.x, y: fist.y });
+    }
+    this.poseLegs(dt, mx);
+    this.poseArms();
+    if (this.punchT >= 0) this.updatePunch(dt, others);
+  }
+
+  private groundCheck(dt: number): void {
+    const hip = this.hipPos();
+    const ray = new RAPIER.Ray(hip, { x: 0, y: -1 });
+    const hit = this.phys.world.castRay(ray, T.rayLen, true, undefined, QUERY_WORLD_ONLY);
+    this.groundDist = hit ? hit.timeOfImpact : Infinity;
+    const g = this.groundDist < T.rideHeight + 0.18;
+    if (g) {
+      this.grounded = true;
+      this.sinceGrounded = 0;
+      this.airJumpsLeft = T.airJumps;
+    } else {
+      this.sinceGrounded += dt;
+      this.grounded = this.sinceGrounded < T.coyote;
+    }
+  }
+  private groundDist = Infinity;
+
+  private stand(dt: number, controllable: boolean): void {
+    const torso = this.torso;
+    const k = controllable ? 1 : 0.2;
+    const g = -this.phys.world.gravity.y;
+    // upright torque: PD toward angle 0, acceleration-style so it is mass independent
+    const ang = wrap(torso.rotation());
+    const inertia = this.totalMass * T.uprightInertia;
+    const alpha = clamp(-T.uprightKp * ang - T.uprightKd * torso.angvel(), -T.uprightMax, T.uprightMax);
+    torso.applyTorqueImpulse(alpha * inertia * k * dt, true);
+    // puppet string: hold hip at ride height while the ray sees ground
+    if (this.groundDist < T.rayLen) {
+      const vy = torso.linvel().y;
+      const acc = clamp(g * T.upGravityComp + T.upSpring * (T.rideHeight - this.groundDist) - T.upDamp * vy, 0, T.upMax) * k;
+      const imp = acc * this.totalMass * dt;
+      torso.applyImpulse({ x: 0, y: imp * 0.75 }, true);
+      this.parts.get('head')!.body.applyImpulse({ x: 0, y: imp * 0.25 }, true);
+    }
+  }
+
+  private move(dt: number, mx: number, jumpPressed: boolean): void {
+    const torso = this.torso;
+    const v = torso.linvel();
+    const target = mx * T.moveSpeed;
+    const accel = this.grounded ? T.groundAccel : T.airAccel;
+    if (mx !== 0 || this.grounded) {
+      const dv = clamp(target - v.x, -accel * dt, accel * dt);
+      this.forEachBody((b) => b.applyImpulse({ x: b.mass() * dv, y: 0 }, true));
+    }
+    if (jumpPressed && (this.grounded || this.airJumpsLeft > 0)) {
+      const air = !this.grounded;
+      if (air) this.airJumpsLeft--;
+      this.grounded = false;
+      this.sinceGrounded = T.coyote;
+      this.forEachBody((b) => {
+        const lv = b.linvel();
+        b.setLinvel({ x: lv.x, y: T.jumpSpeed * (air ? 0.85 : 1) }, true);
+      });
+      const pos = this.position;
+      this.bus.emit('jump', { player: this.index, x: pos.x, y: pos.y, air });
+    }
+  }
+
+  private poseLegs(dt: number, mx: number): void {
+    const moving = this.grounded && mx !== 0;
+    if (moving) this.walkPhase += dt * 11;
+    else this.walkPhase *= 0.85;
+    const s = Math.sin(this.walkPhase);
+    const swing = moving ? 0.65 : 0;
+    const tuck = this.grounded ? 0 : 1;
+    const f = this.facing;
+    // hip: + = thigh forward (toward facing). knee: shin folds backward (away from facing).
+    this.motor('hipL', (swing * s + tuck * 0.9) * f, T.legK, T.legD, T.legMax);
+    this.motor('hipR', (-swing * s + tuck * 0.3) * f, T.legK, T.legD, T.legMax);
+    this.motor('kneeL', -(Math.max(0, -s) * swing * 1.5 + tuck * 1.4) * f, T.legK, T.legD, T.legMax);
+    this.motor('kneeR', -(Math.max(0, s) * swing * 1.5 + tuck * 0.6) * f, T.legK, T.legD, T.legMax);
+  }
+
+  /** world angle a hanging (-y) limb needs to point along (dx,dy) */
+  private limbAngleFor(dx: number, dy: number): number {
+    return Math.atan2(dy, dx) + Math.PI / 2;
+  }
+
+  private poseArms(): void {
+    const torsoAng = this.torso.rotation();
+    const aimWorld = this.limbAngleFor(this.aim.x, this.aim.y);
+    const front = this.facing > 0 ? 'R' : 'L';
+    const back = front === 'R' ? 'L' : 'R';
+
+    if (this.blocking) {
+      // both arms up in front of face
+      const up = this.limbAngleFor(this.aim.x * 0.6, 0.8);
+      this.motor(`shoulder${front}`, wrap(up - torsoAng), T.armK * 2, T.armD, T.armMax * 2);
+      this.motor(`shoulder${back}`, wrap(up - torsoAng), T.armK * 2, T.armD, T.armMax * 2);
+      this.motor(`elbow${front}`, 1.6 * this.facing, T.armK, T.armD, T.armMax);
+      this.motor(`elbow${back}`, 1.6 * this.facing, T.armK, T.armD, T.armMax);
+      return;
+    }
+    if (this.punchT >= 0) {
+      const windup = this.punchT < T.punchActive[0];
+      const tgt = windup ? this.limbAngleFor(-this.aim.x, -0.2) : aimWorld;
+      this.motor(`shoulder${front}`, wrap(tgt - torsoAng), T.punchK, T.punchD, T.punchMax);
+      this.motor(`elbow${front}`, windup ? 1.8 * this.facing : 0, T.punchK, T.punchD, T.punchMax);
+    } else {
+      // guard: front arm loosely toward aim, slightly bent
+      this.motor(`shoulder${front}`, wrap(aimWorld - torsoAng), T.armK, T.armD, T.armMax);
+      this.motor(`elbow${front}`, 0.5 * this.facing, T.armK, T.armD, T.armMax);
+    }
+    // back arm hangs loosely, a bit forward
+    this.motor(`shoulder${back}`, 0.3 * this.facing, T.armK * 0.4, T.armD, T.armMax * 0.5);
+    this.motor(`elbow${back}`, 0.8 * this.facing, T.armK * 0.4, T.armD, T.armMax * 0.5);
+    this.motor('neck', 0, T.neckK, T.neckD, 60);
+  }
+
+  private updatePunch(dt: number, others: Fighter[]): void {
+    this.punchT += dt;
+    const [a0, a1] = T.punchActive;
+    if (this.punchT >= a0 && this.punchT <= a1) {
+      const fist = this.fistPos();
+      const shape = new RAPIER.Ball(0.16);
+      // NOTE: never mutate bodies inside a Rapier query callback (wasm aliasing error). Collect first.
+      const found: { owner: number; part: PartName }[] = [];
+      this.phys.world.intersectionsWithShape(fist, 0, shape, (c) => {
+        const tag = this.phys.tagOf(c);
+        if (tag?.kind === 'fighter' && tag.owner !== this.index && !this.punchHit.has(tag.owner!)) {
+          if (!found.some((f) => f.owner === tag.owner)) found.push({ owner: tag.owner!, part: tag.part as PartName });
+        }
+        return true;
+      });
+      for (const { owner, part } of found) {
+        const victim = others.find((o) => o.index === owner);
+        if (!victim?.alive) continue;
+        this.punchHit.add(owner);
+        const kb = T.punchKnockback;
+        victim.takeHit(this.index, T.punchDamage, { x: this.aim.x * kb, y: this.aim.y * kb + 1.5 }, fist, part);
+        this.torso.applyImpulse({ x: -this.aim.x * T.punchSelfPush, y: 0 }, true);
+      }
+      // self propel a little in punch direction (Stick Fight movement tech)
+      if (this.punchT - dt < a0) this.torso.applyImpulse({ x: this.aim.x * 2.2, y: this.aim.y * 2.2 }, true);
+    }
+    if (this.punchT > T.punchTime) {
+      this.punchT = -1;
+      this.punchCd = T.punchCooldown;
+    }
+  }
+
+  /** Apply damage + knockback. Used by punches now, by weapons/hazards later. */
+  takeHit(attacker: number, damage: number, impulse: { x: number; y: number }, at: { x: number; y: number }, part: PartName = 'torso'): void {
+    if (!this.alive) return;
+    // blocking works if attacker is in front
+    const fromFront = Math.sign(at.x - this.position.x) === this.facing;
+    const blocked = this.blocking && fromFront;
+    const dmgScale = (blocked ? T.blockDamageScale : 1) * (part === 'head' ? 2 : 1);
+    const kbScale = blocked ? T.blockKnockbackScale : 1;
+    const dmg = Math.round(damage * dmgScale);
+    this.hp -= dmg;
+    const body = this.parts.get(part)?.body ?? this.torso;
+    body.applyImpulse({ x: impulse.x * kbScale, y: impulse.y * kbScale }, true);
+    this.torso.applyImpulse({ x: impulse.x * kbScale * 0.5, y: impulse.y * kbScale * 0.5 }, true);
+    if (!blocked) this.stun = Math.max(this.stun, T.stunOnHit);
+    this.bus.emit('hit', { attacker, victim: this.index, x: at.x, y: at.y, damage: dmg, blocked });
+    if (this.hp <= 0) this.kill('damage');
+  }
+
+  kill(cause: 'damage' | 'fall' | 'hazard'): void {
+    if (!this.alive) return;
+    this.alive = false;
+    this.hp = Math.min(this.hp, 0);
+    for (const name of this.joints.keys()) this.motor(name, 0, 0, 0.5, 5); // go limp
+    const p = this.position;
+    this.bus.emit('death', { player: this.index, x: p.x, y: p.y, cause });
+  }
+
+  // ---------- helpers ----------
+  private motor(name: JointName, target: number, k: number, d: number, max: number): void {
+    const j = this.joints.get(name);
+    if (!j) return;
+    j.configureMotorPosition(target, k, d);
+    j.setMotorMaxForce(max);
+  }
+
+  private forEachBody(fn: (b: Body) => void): void {
+    for (const p of this.parts.values()) fn(p.body);
+  }
+
+  fistPos(): { x: number; y: number } {
+    const front = this.facing > 0 ? 'lowerArmR' : 'lowerArmL';
+    const p = this.parts.get(front)!;
+    const t = p.body.translation();
+    const a = p.body.rotation();
+    const l = p.halfLen + p.radius;
+    // local (0,-l) rotated by a
+    return { x: t.x + Math.sin(a) * l, y: t.y - Math.cos(a) * l };
+  }
+
+  hipPos(): { x: number; y: number } {
+    const t = this.torso.translation();
+    const a = this.torso.rotation();
+    const l = T.torsoLen / 2;
+    return { x: t.x + Math.sin(a) * l, y: t.y - Math.cos(a) * l };
+  }
+}

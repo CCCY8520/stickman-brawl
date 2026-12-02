@@ -1,0 +1,27 @@
+# 火柴人大乱斗 Stickman Brawl
+
+浏览器版本地多人物理火柴人格斗（灵感来自 Steam《Stick Fight: The Game》）。同一台电脑 2 人对战，架构预留 4 人。
+
+## 运行
+
+```bash
+npm install
+npm run dev        # 打开 http://localhost:5173
+npm run build      # 类型检查 + 打包到 dist/
+npm run sim        # 无浏览器的物理模拟（调参 / 回归检查）
+```
+
+## 操作
+
+| | 移动/瞄准 | 跳（二段跳） | 攻击 | 格挡 | 捡/扔武器 |
+|---|---|---|---|---|---|
+| P1 | A D（W/S 上下瞄准） | W | J | K | L |
+| P2 | ← →（↑/↓ 瞄准） | ↑ | 小键盘 1（或 `,`） | 小键盘 2（或 `.`） | 小键盘 3（或 `/`） |
+
+P3/P4 规划用手柄。
+
+## 技术栈
+
+TypeScript + Vite · Rapier2D（确定性版，主动布娃娃）· Canvas2D 渲染（之后可换 PixiJS）· 60 Hz 固定步长。
+
+详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、并行任务见 [docs/TASKS.md](docs/TASKS.md)，调研见 `docs/research-*.md`。

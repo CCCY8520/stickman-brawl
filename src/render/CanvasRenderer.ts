@@ -1,0 +1,115 @@
+import type { Game } from '../game';
+import { Camera } from './Camera';
+import type { Fighter } from '../entities/stickman/Fighter';
+
+/**
+ * Canvas2D renderer (prototype). Read-only view of Game state.
+ * Swap for a PixiJS renderer later behind the same `render(game)` call.
+ * TODO: interpolate between prev/curr physics states using alpha.
+ */
+export class CanvasRenderer {
+  private ctx: CanvasRenderingContext2D;
+  readonly cam = new Camera();
+  /** extra draw passes (fx particles, debug overlays) registered by other modules */
+  readonly overlays: ((ctx: CanvasRenderingContext2D, cam: Camera, game: Game) => void)[] = [];
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d')!;
+    const resize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(canvas.clientWidth * dpr);
+      canvas.height = Math.floor(canvas.clientHeight * dpr);
+    };
+    window.addEventListener('resize', resize);
+    resize();
+  }
+
+  render(game: Game, _alpha: number): void {
+    const { ctx, canvas, cam } = this;
+    const [mw, mh] = game.map.size;
+    cam.fit(canvas.width, canvas.height, mw, mh);
+    ctx.fillStyle = game.map.background ?? '#1b1e27';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // map
+    for (const s of game.map.static) {
+      ctx.save();
+      ctx.translate(cam.x(s.pos[0]), cam.y(s.pos[1]));
+      ctx.rotate(-(s.angle ?? 0));
+      ctx.fillStyle = s.color ?? '#3a4152';
+      const w = cam.len(s.size[0]);
+      const h = cam.len(s.size[1]);
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+    }
+
+    for (const f of game.fighters) this.drawFighter(f);
+    for (const o of this.overlays) o(ctx, cam, game);
+    this.drawHud(game);
+  }
+
+  private drawFighter(f: Fighter): void {
+    const { ctx, cam } = this;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = f.alive ? f.color : '#6b6f7a';
+    ctx.fillStyle = ctx.strokeStyle;
+    for (const p of f.parts.values()) {
+      const t = p.body.translation();
+      const a = p.body.rotation();
+      if (p.halfLen === 0) {
+        ctx.beginPath();
+        ctx.arc(cam.x(t.x), cam.y(t.y), cam.len(p.radius), 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      const dx = -Math.sin(a) * p.halfLen;
+      const dy = Math.cos(a) * p.halfLen;
+      ctx.lineWidth = cam.len(p.radius * 2);
+      ctx.beginPath();
+      ctx.moveTo(cam.x(t.x - dx), cam.y(t.y - dy));
+      ctx.lineTo(cam.x(t.x + dx), cam.y(t.y + dy));
+      ctx.stroke();
+    }
+    if (f.blocking) {
+      const h = f.parts.get('head')!.body.translation();
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      ctx.lineWidth = cam.len(0.06);
+      ctx.beginPath();
+      ctx.arc(cam.x(h.x + f.facing * 0.35), cam.y(h.y - 0.25), cam.len(0.5), -0.9, 0.9);
+      ctx.stroke();
+    }
+  }
+
+  private drawHud(game: Game): void {
+    const { ctx, canvas } = this;
+    const pad = 16 * (window.devicePixelRatio || 1);
+    const barW = canvas.width * 0.22;
+    const barH = 12 * (window.devicePixelRatio || 1);
+    ctx.font = `${14 * (window.devicePixelRatio || 1)}px system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    game.fighters.forEach((f, i) => {
+      const right = i % 2 === 1;
+      const x = right ? canvas.width - pad - barW : pad;
+      const y = pad + Math.floor(i / 2) * (barH * 3);
+      ctx.fillStyle = '#00000088';
+      ctx.fillRect(x, y, barW, barH);
+      ctx.fillStyle = f.color;
+      ctx.fillRect(x, y, (barW * Math.max(0, f.hp)) / 100, barH);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = right ? 'right' : 'left';
+      ctx.fillText(`P${i + 1}  ★${game.rounds.scores[i]}`, right ? x + barW : x, y + barH + 4);
+    });
+
+    const r = game.rounds;
+    let msg = '';
+    if (r.phase === 'countdown') msg = `第 ${r.round} 回合  ${Math.ceil(r.timer)}`;
+    if (r.phase === 'roundOver') msg = r.lastWinner === null ? '平局' : `P${r.lastWinner + 1} 赢下本回合`;
+    if (r.phase === 'matchOver') msg = `P${(r.lastWinner ?? 0) + 1} 获胜！按 Enter 再来一局`;
+    if (msg) {
+      ctx.textAlign = 'center';
+      ctx.font = `bold ${36 * (window.devicePixelRatio || 1)}px system-ui, sans-serif`;
+      ctx.fillStyle = '#fff';
+      ctx.fillText(msg, canvas.width / 2, canvas.height * 0.18);
+    }
+  }
+}
