@@ -47,7 +47,6 @@ export class CanvasRenderer {
     for (const f of game.fighters) this.drawFighter(f);
     this.drawWeapons(game);
     for (const o of this.overlays) o(ctx, cam, game);
-    this.drawHud(game);
   }
 
   private drawFighter(f: Fighter): void {
@@ -126,38 +125,4 @@ export class CanvasRenderer {
     }
   }
 
-  private drawHud(game: Game): void {
-    const { ctx, canvas } = this;
-    const pad = 16 * (window.devicePixelRatio || 1);
-    const barW = canvas.width * 0.22;
-    const barH = 12 * (window.devicePixelRatio || 1);
-    ctx.font = `${14 * (window.devicePixelRatio || 1)}px system-ui, sans-serif`;
-    ctx.textBaseline = 'top';
-    game.fighters.forEach((f, i) => {
-      const right = i % 2 === 1;
-      const x = right ? canvas.width - pad - barW : pad;
-      const y = pad + Math.floor(i / 2) * (barH * 3);
-      ctx.fillStyle = '#00000088';
-      ctx.fillRect(x, y, barW, barH);
-      ctx.fillStyle = f.color;
-      ctx.fillRect(x, y, (barW * Math.max(0, f.hp)) / 100, barH);
-      ctx.fillStyle = '#fff';
-      ctx.textAlign = right ? 'right' : 'left';
-      const held = game.weapons.held(f);
-      const wtxt = held ? `  ${held.def.name} ${held.ammo}` : '';
-      ctx.fillText(`P${i + 1}  ★${game.rounds.scores[i]}${wtxt}`, right ? x + barW : x, y + barH + 4);
-    });
-
-    const r = game.rounds;
-    let msg = '';
-    if (r.phase === 'countdown') msg = `第 ${r.round} 回合  ${Math.ceil(r.timer)}`;
-    if (r.phase === 'roundOver') msg = r.lastWinner === null ? '平局' : `P${r.lastWinner + 1} 赢下本回合`;
-    if (r.phase === 'matchOver') msg = `P${(r.lastWinner ?? 0) + 1} 获胜！按 Enter 再来一局`;
-    if (msg) {
-      ctx.textAlign = 'center';
-      ctx.font = `bold ${36 * (window.devicePixelRatio || 1)}px system-ui, sans-serif`;
-      ctx.fillStyle = '#fff';
-      ctx.fillText(msg, canvas.width / 2, canvas.height * 0.18);
-    }
-  }
 }

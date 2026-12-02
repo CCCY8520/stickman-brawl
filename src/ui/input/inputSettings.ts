@@ -71,6 +71,7 @@ let imeDispose: (() => void) | null = null;
 
 /** 改键后把新键补进游戏捕获集的方式；由 mount/open 的可选参数提供，不读 KeyboardSource 私有字段。 */
 let captureHandler: ((codes: Iterable<string>) => void) | null = null;
+let clearGameInput: (() => void) | undefined;
 
 /** 全局原始按键状态（KeyboardEvent.code → 按下顺序），测试页与改键共用。 */
 const downCodes = new Set<string>();
@@ -429,6 +430,7 @@ function createPanel(game: Game): Panel {
   function show(nextTab: 'test' | 'bind'): void {
     if (visible) return;
     visible = true;
+    clearGameInput?.();
     prevPaused = game.paused;
     game.paused = pauseBox.checked || prevPaused;
     setTab(nextTab);
@@ -440,6 +442,7 @@ function createPanel(game: Game): Panel {
   function hide(): void {
     if (!visible) return;
     visible = false;
+    clearGameInput?.();
     game.paused = prevPaused;
     root.classList.remove('sbi-open');
     window.removeEventListener('keydown', onPanelKeyDown, true);
@@ -452,7 +455,10 @@ function createPanel(game: Game): Panel {
 
   function setPanelPaused(on: boolean): void {
     pauseBox.checked = on;
-    if (visible) game.paused = on || prevPaused;
+    if (visible) {
+      clearGameInput?.();
+      game.paused = on || prevPaused;
+    }
   }
 
   tabTest.addEventListener('click', () => setTab('test'));
@@ -461,7 +467,7 @@ function createPanel(game: Game): Panel {
   backdrop.addEventListener('click', hide);
   resetButton.addEventListener('click', resetAll);
   pauseBox.addEventListener('change', () => {
-    if (visible) game.paused = pauseBox.checked || prevPaused;
+    setPanelPaused(pauseBox.checked);
   });
 
   setTab('test');
@@ -480,6 +486,8 @@ function createPanel(game: Game): Panel {
 }
 
 export interface InputSettingsOptions {
+  /** 防止菜单中按住的游戏键延续到战斗。 */
+  clearInput?: () => void;
   /** 打开时显示的分页，默认「按键测试」。 */
   tab?: 'test' | 'bind';
   /** 是否暂停游戏，默认沿用面板复选框（默认勾选）。 */
@@ -492,6 +500,7 @@ export interface InputSettingsOptions {
 
 /** 记录改键后补 capture 的方式（不访问 KeyboardSource 私有字段）。 */
 function rememberCapture(opts: InputSettingsOptions): void {
+  if (opts.clearInput) clearGameInput = opts.clearInput;
   if (opts.capture) {
     captureHandler = opts.capture;
     return;
@@ -542,5 +551,6 @@ export function mountInputSettings(game: Game, opts: InputSettingsOptions = {}):
     disposeGlobals();
     activeGame = null;
     captureHandler = null;
+    clearGameInput = undefined;
   };
 }

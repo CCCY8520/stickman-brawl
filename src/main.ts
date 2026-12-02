@@ -6,8 +6,10 @@ import { KeyboardSource } from './core/input/KeyboardSource';
 import { loadBindings } from './core/input/bindings';
 import { CanvasRenderer } from './render/CanvasRenderer';
 import { MAPS, WEAPONS } from './data/registry';
-import { attachAudio } from './audio/Audio';
+import { attachAudio, getVolume, setVolume } from './audio/Audio';
 import { attachEffects } from './fx/Effects';
+import { mountUI } from './ui/mountUI';
+import { mountInputSettings, openInputSettings } from './ui/input';
 
 async function boot() {
   await initPhysics();
@@ -23,8 +25,17 @@ async function boot() {
   attachAudio(game.bus);
   attachEffects(game.bus, renderer);
 
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'Enter' && game.rounds.phase === 'matchOver') game.restartMatch();
+  const clearInput = () => {
+    kb.down.clear();
+    for (const source of inputs) source.poll();
+  };
+  mountInputSettings(game, { keyboard: kb, clearInput });
+  mountUI(document.body, game, {
+    hud: true,
+    clearInput,
+    volume: getVolume(),
+    setVolume,
+    openInputSettings: () => openInputSettings(game, { tab: 'bind' }),
   });
 
   startLoop({

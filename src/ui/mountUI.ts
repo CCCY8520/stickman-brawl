@@ -9,6 +9,8 @@ import './styles.css';
 export type UIScreen = 'title' | 'join' | 'game' | 'paused' | 'results';
 
 export interface UIOptions {
+  /** 切换界面时释放动作，避免菜单按键带入对局。 */
+  clearInput?: () => void;
   /** T2 的改键页。未接入时暂停菜单里的「改键」按钮置灰。 */
   openInputSettings?: (game: Game) => void;
   /** T1 的主音量设置，参数 0–1。未接入时音量滑杆置灰。 */
@@ -31,10 +33,17 @@ export interface UIController {
 }
 
 interface HudCard {
+  root: HTMLElement;
   hpFill: HTMLElement;
   hpText: HTMLElement;
   score: HTMLElement;
+  weaponName: HTMLElement;
+  weaponAmmo: HTMLElement;
+  state: HTMLElement;
   hp: number;
+  /** 缓存上次的武器文案，避免每帧写 DOM。 */
+  gear: string;
+  stateKey: string;
 }
 
 const WIN_SCORES = [3, 5, 10];
@@ -105,6 +114,12 @@ class UIRoot implements UIController {
   private bannerKicker!: HTMLElement;
   private bannerMain!: HTMLElement;
   private bannerKey = '';
+  private hudGoal!: HTMLElement;
+  private goalKey = '';
+  /** 本回合各玩家的死亡原因，用于把「出界」和「阵亡」区分开。 */
+  private readonly deathCause = new Map<number, 'damage' | 'fall' | 'hazard'>();
+  /** 本回合坠落出界的玩家，用于回合横幅措辞（含同时出界）。 */
+  private readonly fallen = new Set<number>();
 
   constructor(
     root: HTMLElement,
@@ -133,6 +148,14 @@ class UIRoot implements UIController {
     this.offs.push(
       this.game.bus.on('matchEnd', ({ winner, scores }) => {
         if (this.screenState === 'game') this.showResults(winner, scores);
+      }),
+      this.game.bus.on('roundStart', () => {
+        this.deathCause.clear();
+        this.fallen.clear();
+      }),
+      this.game.bus.on('death', ({ player, cause }) => {
+        this.deathCause.set(player, cause);
+        if (cause === 'fall') this.fallen.add(player);
       }),
     );
 
@@ -294,6 +317,7 @@ class UIRoot implements UIController {
     const hud = el('div', 'sb-hud');
     const top = el('div', 'sb-hud-top');
 
+    const cards: HTMLElement[] = [];
     for (let i = 0; i < this.game.playerCount; i++) {
       const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
       const card = el('div', 'sb-hud-card');
@@ -309,10 +333,31 @@ class UIRoot implements UIController {
       const hpFill = el('div', 'sb-hp-fill');
       hpBar.append(hpFill);
 
-      card.append(head, hpBar);
-      top.append(card);
-      this.hudCards.push({ hpFill, hpText, score, hp: 100 });
+      const gear = el('div', 'sb-hud-gear');
+      const weaponName = el('span', 'sb-hud-weapon-name', '空手');
+      const weaponAmmo = el('span', 'sb-hud-ammo');
+      const state = el('span', 'sb-hud-state');
+      gear.append(weaponName, weaponAmmo, state);
+
+      card.append(head, hpBar, gear);
+      cards.push(card);
+      this.hudCards.push({
+        root: card,
+        hpFill,
+        hpText,
+        score,
+        weaponName,
+        weaponAmmo,
+        state,
+        hp: 100,
+        gear: '',
+        stateKey: '',
+      });
     }
+
+    this.hudGoal = el('div', 'sb-hud-goal', `先到 ${this.game.rounds.winScore} 分`);
+    const half = Math.ceil(cards.length / 2);
+    top.append(...cards.slice(0, half), this.hudGoal, ...cards.slice(half));
 
     this.bannerEl = el('div', 'sb-banner');
     this.bannerKicker = el('div', 'sb-banner-kicker');
@@ -330,6 +375,7 @@ class UIRoot implements UIController {
   // ---------------------------------------------------------------- 状态切换
 
   private setScreen(next: UIScreen): void {
+    this.opts.clearInput?.();
     const active = document.activeElement as HTMLElement | null;
     if (active && this.container.contains(active)) active.blur();
     this.screenState = next;
@@ -370,13 +416,15 @@ class UIRoot implements UIController {
     const color = PLAYER_COLORS[winner % PLAYER_COLORS.length];
     this.resultsTitle.textContent = `P${winner + 1} 获胜！`;
     this.resultsTitle.style.color = color;
-    this.resultsKicker.textContent = `先到 ${this.game.rounds.winScore} 分 · 本场比分`;
+    this.resultsKicker.textContent = `先到 ${this.game.rounds.winScore} 分 · 最终比分`;
     this.resultsScores.replaceChildren();
     scores.forEach((score, index) => {
-      const row = el('div', index === winner ? 'sb-result-row is-winner' : 'sb-result-row');
+      const isWinner = index === winner;
+      const row = el('div', isWinner ? 'sb-result-row is-winner' : 'sb-result-row');
       row.style.setProperty('--pc', PLAYER_COLORS[index % PLAYER_COLORS.length]);
       row.append(el('span', 'sb-dot'), el('span', 'sb-result-name', `P${index + 1}`));
-      row.append(el('span', 'sb-result-score', String(score)));
+      if (isWinner) row.append(el('span', 'sb-result-tag', '胜'));
+      row.append(el('span', 'sb-result-score', `${score} 分`));
       this.resultsScores.append(row);
     });
     this.againBtn.focus({ preventScroll: true });
@@ -549,7 +597,7 @@ class UIRoot implements UIController {
 
   private updateHud(): void {
     if (!this.hudEl) return;
-    const { rounds, fighters } = this.game;
+    const { rounds, fighters, weapons } = this.game;
 
     fighters.forEach((fighter, index) => {
       const card = this.hudCards[index];
@@ -563,7 +611,43 @@ class UIRoot implements UIController {
       if (card.hpText.textContent !== hpText) card.hpText.textContent = hpText;
       const score = `${rounds.scores[index] ?? 0}/${rounds.winScore}`;
       if (card.score.textContent !== score) card.score.textContent = score;
+
+      // 手持武器：中文名 + 剩余弹药；空手时明确写「空手」。用缓存比对，避免每帧写 DOM。
+      const held = weapons.held(fighter);
+      const gear = held ? `${held.def.name}\u0000${held.ammo}` : '空手';
+      if (card.gear !== gear) {
+        card.gear = gear;
+        if (held) {
+          card.weaponName.textContent = held.def.name;
+          card.weaponAmmo.textContent = String(held.ammo);
+          card.weaponAmmo.classList.toggle('is-low', held.ammo <= Math.max(1, Math.ceil(held.def.ammo * 0.25)));
+        } else {
+          card.weaponName.textContent = '空手';
+          card.weaponAmmo.textContent = '';
+          card.weaponAmmo.classList.remove('is-low');
+        }
+      }
+
+      // 阵亡原因：坠落出界单独写明，和被打倒、环境击杀区分开。
+      let stateText = '';
+      if (!fighter.alive) {
+        const cause = this.deathCause.get(index);
+        stateText = cause === 'fall' ? '出界' : cause === 'hazard' ? '淘汰' : '阵亡';
+      }
+      if (card.stateKey !== stateText) {
+        card.stateKey = stateText;
+        card.state.textContent = stateText;
+        card.state.classList.toggle('is-on', stateText !== '');
+        card.state.classList.toggle('is-fall', stateText === '出界');
+        card.root.classList.toggle('is-dead', !fighter.alive);
+      }
     });
+
+    const goal = `先到 ${rounds.winScore} 分`;
+    if (this.goalKey !== goal) {
+      this.goalKey = goal;
+      this.hudGoal.textContent = goal;
+    }
 
     let kicker = '';
     let main = '';
@@ -574,8 +658,23 @@ class UIRoot implements UIController {
       key = `countdown:${rounds.round}:${main}`;
     } else if (rounds.phase === 'roundOver') {
       kicker = `第 ${rounds.round} 回合`;
-      main = rounds.lastWinner === null ? '平局' : `P${rounds.lastWinner + 1} 赢下本回合`;
-      key = `over:${rounds.round}:${rounds.lastWinner}`;
+      const winner = rounds.lastWinner;
+      if (winner === null) {
+        // 双方同时出界（或同归于尽）时 lastWinner 为 null，直接说明平局原因。
+        main =
+          this.fallen.size >= 2
+            ? '双双出界 · 本回合平局'
+            : this.fallen.size === 1
+              ? `P${[...this.fallen][0] + 1} 出界 · 本回合平局`
+              : '本回合平局';
+      } else {
+        const loserFell = [...this.fallen].find((i) => i !== winner);
+        main =
+          loserFell !== undefined
+            ? `P${loserFell + 1} 出界 · P${winner + 1} 拿下本回合`
+            : `P${winner + 1} 赢下本回合`;
+      }
+      key = `over:${rounds.round}:${winner}:${[...this.fallen].join(',')}`;
     }
 
     if (key === this.bannerKey) return;
@@ -601,6 +700,7 @@ class UIRoot implements UIController {
     if ((this.screenState === 'game' || this.screenState === 'paused') && this.isObscured()) return;
 
     if (event.code === 'Escape') {
+      if (event.repeat) return;
       if (this.screenState === 'game') {
         event.preventDefault();
         this.openPause();
