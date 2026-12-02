@@ -4,12 +4,12 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "validate:maps": "esbuild scripts/validate-maps.ts --bundle --platform=node --format=esm --outfile=.sim/validate-maps.mjs --log-level=warning && node --input-type=module -e \"import { readdirSync, readFileSync } from 'node:fs'; import { validateMaps } from './.sim/validate-maps.mjs'; const dir = new URL('./src/data/maps/', import.meta.url); const files = readdirSync(dir).filter((file) => file.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en')); validateMaps(files.map((file) => JSON.parse(readFileSync(new URL(file, dir), 'utf8'))));\"",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "sim": "esbuild scripts/sim.ts --bundle --platform=node --format=esm --outfile=.sim/sim.mjs --log-level=warning && node .sim/sim.mjs",
-    "validate:maps": "esbuild scripts/validate-maps.ts --bundle --platform=node --format=esm --outfile=.sim/validate-maps.mjs --log-level=warning && node --input-type=module -e \"import { readdirSync, readFileSync } from 'node:fs'; import { validateMaps } from './.sim/validate-maps.mjs'; const dir = new URL('./src/data/maps/', import.meta.url); const files = readdirSync(dir).filter((file) => file.endsWith('.json')).sort((a, b) => a.localeCompare(b, 'en')); validateMaps(files.map((file) => JSON.parse(readFileSync(new URL(file, dir), 'utf8'))));\""
+    "sim": "esbuild scripts/sim.ts --bundle --platform=node --format=esm --outfile=.sim/sim.mjs --log-level=warning && node .sim/sim.mjs"
   },
   "dependencies": {
     "@dimforge/rapier2d-deterministic-compat": "0.21.0"
