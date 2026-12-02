@@ -22,7 +22,7 @@ class Monkey implements InputSource {
 }
 
 await initPhysics();
-const players = Number((globalThis as any).process.argv[2] ?? 2);
+const players = Number(process.argv[2] ?? 2);
 const rng = new Rng(42);
 const map: MapDef = { ...(arena as MapDef), weaponSpawns: { interval: [1, 2], firstDrop: 0.5, area: [[8, 12], [24, 12]] } };
 const game = new Game({ maps: [map], weapons: [], inputs: Array.from({ length: players }, () => new Monkey(rng)), seed: 3, winScore: 99 });

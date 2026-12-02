@@ -7,8 +7,14 @@ import { Game } from '../src/game';
 import { DT } from '../src/core/loop';
 import type { Action, InputSource, PlayerInput } from '../src/core/input/types';
 import arena from '../src/data/maps/arena_01.json';
-import type { MapDef } from '../src/data/types';
-import { BUILTIN_WEAPONS } from '../src/systems/weapons/builtin';
+import { mergeWeaponDefs } from '../src/systems/weapons/builtin';
+import type { MapDef, WeaponDef } from '../src/data/types';
+import { readFileSync, readdirSync } from 'node:fs';
+
+// same set the game uses: built-ins overridden/extended by src/data/weapons/*.json
+const dir = new URL('../src/data/weapons/', import.meta.url);
+const jsonDefs: WeaponDef[] = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, dir), 'utf8')));
+const ALL = mergeWeaponDefs(jsonDefs);
 
 class Scripted implements InputSource {
   private prev = new Set<Action>();
@@ -28,18 +34,18 @@ await initPhysics();
 const map: MapDef = { ...(arena as MapDef), spawns: [[12, 2.5], [16.5, 2.5], [10, 7.3], [22, 7.3]], weaponSpawns: undefined };
 let failures = 0;
 
-for (const def of BUILTIN_WEAPONS) {
+for (const def of ALL) {
   const melee = def.kind === 'melee';
   // P1: (melee) walk right until close, then attack in pulses; also throw at the end
   const p1 = new Scripted((t) => {
     const a: Action[] = [];
     if (melee && t > 1.7 && t < 2.6) a.push('right');
     if (t > 2.0 && t < 5 && t % 0.5 < 0.25) a.push('attack');
-    if (def.id === 'ak' && t > 2 && t < 3.5) a.push('attack');
+    if (def.fire?.mode === 'auto' && t > 2 && t < 3.5) a.push('attack');
     return a;
   });
   const p2 = new Scripted(() => []);
-  const game = new Game({ maps: [map], weapons: [], inputs: [p1, p2], seed: 7 });
+  const game = new Game({ maps: [map], weapons: jsonDefs, inputs: [p1, p2], seed: 7 });
   const log: string[] = [];
   game.bus.on('pickup', (e) => log.push(`pickup p${e.player + 1}`));
   game.bus.on('fire', () => log.push('fire'));
@@ -72,5 +78,5 @@ for (const def of BUILTIN_WEAPONS) {
   if (!ok) failures++;
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${def.id.padEnd(8)} p1hp=${f1.hp} p2hp=${f2.hp} p1ang=${f1.torso.rotation().toFixed(2)} | ${compact.join(', ')}`);
 }
-(globalThis as any).process.exit(failures ? 1 : 0);
+process.exit(failures ? 1 : 0);
 

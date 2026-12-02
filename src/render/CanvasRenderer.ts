@@ -1,3 +1,4 @@
+import { drawWeapon } from './weaponArt';
 import type { Game } from '../game';
 import { Camera } from './Camera';
 import type { Fighter } from '../entities/stickman/Fighter';
@@ -81,24 +82,15 @@ export class CanvasRenderer {
     }
   }
 
-  /** Placeholder weapon art (rectangles). Task T3 provides render/weaponArt.ts to replace this. */
+  /** Weapons (art from render/weaponArt.ts), tracers, projectiles, explosions. */
   private drawWeapons(game: Game): void {
     const { ctx, cam } = this;
     const ws = game.weapons;
     for (const w of ws.weapons) {
       const p = w.position;
-      const { w: bw, h: bh } = w.def.body;
-      ctx.save();
-      ctx.translate(cam.x(p.x), cam.y(p.y));
-      ctx.rotate(-w.angle);
-      ctx.fillStyle = w.def.color ?? '#ccc';
-      ctx.fillRect(-cam.len(bw / 2), -cam.len(bh / 2), cam.len(bw), cam.len(bh));
-      if (w.def.muzzle) {
-        ctx.fillStyle = '#111';
-        const [mx] = w.def.muzzle;
-        ctx.fillRect(cam.len(mx - 0.06), -cam.len(0.03), cam.len(0.06), cam.len(0.06));
-      }
-      ctx.restore();
+      // weaponArt mirrors local x when flip=true; rotating by π as well turns that into a local-y mirror
+      if (w.flip < 0) drawWeapon(ctx, cam, w.def, p.x, p.y, w.angle + Math.PI, true);
+      else drawWeapon(ctx, cam, w.def, p.x, p.y, w.angle, false);
       if (w.holder < 0 && w.thrownBy < 0) {
         // floating label so players know what it is
         ctx.fillStyle = 'rgba(255,255,255,0.55)';
