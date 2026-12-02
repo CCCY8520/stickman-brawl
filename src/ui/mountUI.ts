@@ -17,15 +17,13 @@ export interface UIOptions {
   setVolume?: (volume: number) => void;
   /** 音量滑杆初始值（0–1），默认 0.8。 */
   volume?: number;
-  /**
-   * 是否启用 DOM HUD，默认 false（沿用 CanvasRenderer 画在画布上的 HUD）。
-   * 显式设为 true 时，请在 CanvasRenderer.render 里去掉 `this.drawHud(game)`，避免两套 HUD 重叠。
-   */
+  /** 在对战画面显示玩家状态与回合信息。 */
   hud?: boolean;
 }
 
 export interface UIController {
   readonly screen: UIScreen;
+  refreshBindings(): void;
   /** 等同按 Esc：仅在游玩中生效。 */
   pause(): void;
   /** 移除全部 DOM、事件监听和动画循环。 */
@@ -416,7 +414,8 @@ class UIRoot implements UIController {
     const color = PLAYER_COLORS[winner % PLAYER_COLORS.length];
     this.resultsTitle.textContent = `P${winner + 1} 获胜！`;
     this.resultsTitle.style.color = color;
-    this.resultsKicker.textContent = `先到 ${this.game.rounds.winScore} 分 · 最终比分`;
+    const opponents = scores.filter((_, index) => index !== winner);
+    this.resultsKicker.textContent = `最终比分 ${[scores[winner], ...opponents].join(' : ')} · 先到 ${this.game.rounds.winScore} 分`;
     this.resultsScores.replaceChildren();
     scores.forEach((score, index) => {
       const isWinner = index === winner;
@@ -470,8 +469,10 @@ class UIRoot implements UIController {
     if (!open) return;
 
     open(this.game);
-    // 改键页可能改写了 localStorage，回来刷新标题页/加入页的键位文案。
-    this.bindings = loadBindings();
+  }
+
+  refreshBindings(): void {
+    if (this.screenState !== 'title' && this.screenState !== 'join') return;
     this.renderTitleControls();
     this.renderJoinSlots();
   }
@@ -697,7 +698,7 @@ class UIRoot implements UIController {
     const onButton = !!target?.closest('button');
 
     // 别的覆盖层（T2 改键页等）盖在上面时，让出全部按键，避免抢 Esc 和方向键。
-    if ((this.screenState === 'game' || this.screenState === 'paused') && this.isObscured()) return;
+    if (this.isObscured()) return;
 
     if (event.code === 'Escape') {
       if (event.repeat) return;

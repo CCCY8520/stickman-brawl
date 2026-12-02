@@ -29,14 +29,14 @@ async function boot() {
     kb.down.clear();
     for (const source of inputs) source.poll();
   };
-  mountInputSettings(game, { keyboard: kb, clearInput });
-  mountUI(document.body, game, {
+  const ui = mountUI(document.body, game, {
     hud: true,
     clearInput,
     volume: getVolume(),
     setVolume,
     openInputSettings: () => openInputSettings(game, { tab: 'bind' }),
   });
+  mountInputSettings(game, { keyboard: kb, clearInput, onClose: () => ui.refreshBindings() });
 
   startLoop({
     fixedUpdate: (dt) => game.fixedUpdate(dt),
