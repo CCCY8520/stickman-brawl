@@ -1,0 +1,22 @@
+{
+  "id": "snake",
+  "name": "蛇枪",
+  "kind": "gun",
+  "weight": 9,
+  "body": { "shape": "box", "w": 0.62, "h": 0.24, "density": 3.5 },
+  "grip": [-0.21, -0.14],
+  "muzzle": [0.33, 0.02],
+  "ammo": 6,
+  "fire": {
+    "mode": "auto",
+    "cooldown": 0.25,
+    "spreadDeg": 3,
+    "projectile": "snake",
+    "speed": 12,
+    "range": 20,
+    "damage": 5,
+    "knockback": 4
+  },
+  "recoil": { "impulse": 0.5, "torque": 0.1 },
+  "color": "#5aa86a"
+}

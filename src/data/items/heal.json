@@ -1,0 +1,9 @@
+{
+  "id": "heal",
+  "name": "回血包",
+  "weight": 20,
+  "effect": "heal",
+  "duration": 0,
+  "params": { "amount": 35 },
+  "color": "#5ee07a"
+}

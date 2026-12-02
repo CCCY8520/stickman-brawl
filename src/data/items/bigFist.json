@@ -1,0 +1,9 @@
+{
+  "id": "bigFist",
+  "name": "巨拳",
+  "weight": 10,
+  "effect": "bigFist",
+  "duration": 10,
+  "params": { "punchDamageScale": 2, "punchKnockbackScale": 1.8, "punchRangeScale": 1.3 },
+  "color": "#ff7a3d"
+}

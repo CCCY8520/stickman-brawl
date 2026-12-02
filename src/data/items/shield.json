@@ -1,0 +1,9 @@
+{
+  "id": "shield",
+  "name": "护盾",
+  "weight": 18,
+  "effect": "shield",
+  "duration": 8,
+  "params": { "damageScale": 0.35, "knockbackScale": 0.5 },
+  "color": "#4fa8ff"
+}

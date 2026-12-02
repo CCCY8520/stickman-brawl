@@ -1,0 +1,22 @@
+{
+  "id": "laser_ak",
+  "name": "激光 AK",
+  "kind": "gun",
+  "weight": 2,
+  "body": { "shape": "box", "w": 0.96, "h": 0.18, "density": 3 },
+  "grip": [-0.31, -0.14],
+  "muzzle": [0.5, 0.02],
+  "ammo": 60,
+  "fire": {
+    "mode": "auto",
+    "cooldown": 0.06,
+    "spreadDeg": 1.5,
+    "projectile": "laser",
+    "speed": 120,
+    "range": 24,
+    "damage": 10,
+    "knockback": 18
+  },
+  "recoil": { "impulse": 1.1, "torque": 0.15 },
+  "color": "#c95aff"
+}

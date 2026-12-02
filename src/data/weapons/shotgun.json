@@ -1,0 +1,22 @@
+{
+  "id": "shotgun",
+  "name": "短管霰弹",
+  "kind": "gun",
+  "weight": 15,
+  "body": { "shape": "box", "w": 0.8, "h": 0.18, "density": 4.5 },
+  "grip": [-0.26, -0.11],
+  "muzzle": [0.41, 0.02],
+  "ammo": 10,
+  "fire": {
+    "mode": "semi",
+    "cooldown": 0.8,
+    "pellets": 5,
+    "spreadDeg": 9,
+    "projectile": "hitscan",
+    "range": 9,
+    "damage": 7,
+    "knockback": 2.5
+  },
+  "recoil": { "impulse": 1.6, "torque": 0.35 },
+  "color": "#a86a5a"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "jumpBoost",
+  "name": "弹跳",
+  "weight": 16,
+  "effect": "jumpBoost",
+  "duration": 8,
+  "params": { "jumpScale": 1.35, "extraAirJumps": 1 },
+  "color": "#5ee0c8"
+}

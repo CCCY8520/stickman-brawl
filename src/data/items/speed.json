@@ -1,0 +1,9 @@
+{
+  "id": "speed",
+  "name": "加速",
+  "weight": 18,
+  "effect": "speed",
+  "duration": 8,
+  "params": { "moveScale": 1.5, "jumpScale": 1.1 },
+  "color": "#ffd23f"
+}
