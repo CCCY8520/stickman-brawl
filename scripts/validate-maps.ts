@@ -3,11 +3,18 @@
  *
  * npm script 用 Node fs 扫描 src/data/maps/*.json 并调用 validateMaps；
  * 新增地图不用改本文件。
- * 不进入浏览器，也不启动物理世界。
+ * 静态校验通过后，使用游戏角色、输入和 Rapier 验证出生点与平台通路。
  * 校验项：id 唯一、尺寸/边界、出生点位置与脚下地面、方块越界、
  * 机关与武器掉落区，以及地图特性覆盖（机关 / 动态箱子 / 斜面）。
  */
 import type { HazardDef, MapDef, StaticBlock } from '../src/data/types';
+import { Fighter } from '../src/entities/stickman/Fighter';
+import { TUNING } from '../src/entities/stickman/tuning';
+import { EventBus } from '../src/core/events';
+import { emptyInput } from '../src/core/input/types';
+import { DT } from '../src/core/loop';
+import { PhysicsWorld } from '../src/physics/PhysicsWorld';
+import { initPhysics } from '../src/physics/rapier';
 
 const errors: string[] = [];
 const warnings: string[] = [];
@@ -277,7 +284,116 @@ function validateMap(map: MapDef): void {
   }
 }
 
-export function validateMaps(maps: MapDef[]): void {
+type Landing = { x: number; y: number; block: number };
+
+/** 在宽地面上保留多个落脚点，避免把遮挡两侧错误地视为天然连通。 */
+function landingPoints(map: MapDef): Landing[] {
+  const points: Landing[] = [];
+  for (const [x, y] of map.spawns) {
+    const block = map.static.findIndex((b) => Math.abs((topSurfaceY(x, b) ?? -Infinity) - y) < SPAWN_PLATFORM_LIMIT + EPS);
+    if (block < 0) throw new Error(`${map.id}：出生点 (${x}, ${y}) 没有静态落脚处`);
+    points.push({ x, y, block });
+  }
+  for (const [block, platform] of map.static.entries()) {
+    const [, , right, left] = blockCorners(platform);
+    const count = Math.max(1, Math.ceil(Math.abs(right[0] - left[0]) / 3));
+    for (let i = 0; i < count; i++) {
+      const x = left[0] + (right[0] - left[0]) * (i + 0.5) / count;
+      const y = topSurfaceY(x, platform)!;
+      if (map.static.some((b, j) => j !== block && [0.15, 0.7, 1.3, 1.9].some((h) => pointInBlock(x, y + h, b)))) continue;
+      if (!points.some((p) => p.block === block && Math.abs(p.x - x) < 0.8)) points.push({ x, y, block });
+    }
+  }
+  return points;
+}
+
+/** 每条边从站稳开始，只发送方向和跳跃输入，落回指定顶面并站稳才计成功。 */
+function cross(map: MapDef, from: Landing, to: Landing, takeoff: number, double: boolean): boolean {
+  const world = new PhysicsWorld(map.gravity);
+  try {
+    world.buildMap(map);
+    const fighter = new Fighter(0, world, new EventBus(), [from.x, from.y]);
+    const fighters = [fighter];
+    const input = emptyInput();
+    const dir = Math.sign(to.x - from.x);
+    const [, , right, left] = blockCorners(map.static[to.block]);
+    const edge = dir > 0 ? left[0] : right[0];
+    let airborne = -100;
+    let stable = 0;
+    for (let frame = -35; frame < 165; frame++) {
+      const hip = fighter.hipPos();
+      if (hip.y < map.killY) return false;
+      if (frame === 0 && (!fighter.grounded || Math.abs(hip.y - from.y - TUNING.rideHeight) > 0.35)) return false;
+      input.held.clear();
+      input.pressed.clear();
+      if (frame >= 0) {
+        const surface = topSurfaceY(hip.x, map.static[to.block]);
+        const atTarget = Math.abs(hip.x - to.x) < 0.48 && surface !== null && fighter.grounded &&
+          Math.abs(hip.y - surface - TUNING.rideHeight) < 0.27 && Math.abs(fighter.torso.linvel().y) < 0.6;
+        stable = atTarget ? stable + 1 : 0;
+        if (stable >= 8) return true;
+        const offset = to.x - hip.x - fighter.torso.linvel().x * 0.12;
+        if (Math.abs(offset) > 0.14) input.held.add(offset > 0 ? 'right' : 'left');
+        if (takeoff > 0 && airborne < 0 && fighter.grounded && (edge - hip.x) * dir <= takeoff) airborne = frame;
+        if (frame === airborne || (double && frame === airborne + 19 && airborne >= 0)) {
+          input.held.add('up');
+          input.pressed.add('up');
+        }
+      }
+      fighter.update(DT, input, fighters);
+      world.step();
+    }
+    return false;
+  } finally {
+    world.world.free();
+  }
+}
+
+function validateRoutes(map: MapDef): void {
+  const points = landingPoints(map);
+  const passed = new Map<string, boolean>();
+  function connects(i: number, j: number, allowDouble: boolean): boolean {
+    const key = `${i}/${j}/${allowDouble}`;
+    const previous = passed.get(key);
+    if (previous !== undefined) return previous;
+    const a = points[i], b = points[j];
+    const reachable = allowDouble
+      ? connects(i, j, false) || cross(map, a, b, 3.4, true) || cross(map, a, b, 1.3, true)
+      : ((a.block === b.block || b.y < a.y + 0.25) && cross(map, a, b, 0, false)) || cross(map, a, b, 2.1, false);
+    passed.set(key, reachable);
+    return reachable;
+  }
+  function traverse(reverse: boolean, allowDouble: boolean) {
+    const visited = new Set([0]);
+    const queue = [0];
+    const blocks = new Set([points[0].block]);
+    for (const i of queue) {
+      if (blocks.size === map.static.length && map.spawns.every((_, n) => visited.has(n))) break;
+      const candidates = points.map((p, j) => ({ j, distance: Math.hypot(p.x - points[i].x, p.y - points[i].y) }))
+        .filter(({ j, distance }) => !visited.has(j) && distance < 7.5).sort((a, b) => a.distance - b.distance);
+      for (const { j } of candidates) {
+        if (!(reverse ? connects(j, i, allowDouble) : connects(i, j, allowDouble))) continue;
+        visited.add(j);
+        blocks.add(points[j].block);
+        queue.push(j);
+      }
+    }
+    const missing = map.static.flatMap((_, i) => blocks.has(i) ? [] : [i + 1]);
+    const spawns = map.spawns.flatMap((_, i) => visited.has(i) ? [] : [i + 1]);
+    return { missing, spawns };
+  }
+  const ordinary = traverse(false, false);
+  const requiresDouble = map.id === 'sky_temple' || map.id === 'crate_warehouse';
+  if (map.id === 'arena_01' && ordinary.missing.length) throw new Error('基础擂台必须能用普通跳登上每座平台');
+  if (requiresDouble && !ordinary.missing.includes(map.static.length)) throw new Error(`${map.id}：奖励台应保留给二段跳`);
+  for (const reverse of [false, true]) {
+    const { missing, spawns } = traverse(reverse, true);
+    if (missing.length || spawns.length) throw new Error(`${map.id} ${reverse ? '返回' : '前往'}：未连通平台 [${missing}]，出生点 [${spawns}]`);
+  }
+  console.log(`[通路] ${map.id}：${map.spawns.length} 个出生点、${map.static.length} 个静态平台均可往返；普通跳可达 ${map.static.length - ordinary.missing.length} 个，二段跳补足 [${ordinary.missing}]`);
+}
+
+export async function validateMaps(maps: MapDef[]): Promise<void> {
   errors.length = 0;
   warnings.length = 0;
 
@@ -318,4 +434,6 @@ export function validateMaps(maps: MapDef[]): void {
   console.log(
     `[OK] ${maps.length} 张地图通过校验：机关 ${hazardMaps.length} 张（${hazardTypes || '无'}），动态箱子 ${dynamicMaps.length} 张，斜面 ${slopeMaps.length} 张`,
   );
+  await initPhysics();
+  for (const map of maps) validateRoutes(map);
 }
