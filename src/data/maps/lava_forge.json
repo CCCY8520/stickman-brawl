@@ -1,0 +1,23 @@
+{
+  "id": "lava_forge",
+  "name": "熔岩熔炉",
+  "size": [32, 18],
+  "killY": -4,
+  "killX": [-6, 38],
+  "spawns": [[4, 3.5], [28, 3.5], [8, 8.25], [24, 8.25]],
+  "static": [
+    { "pos": [5, 3], "size": [10, 1], "color": "#4a3228" },
+    { "pos": [27, 3], "size": [10, 1], "color": "#4a3228" },
+    { "pos": [16, 2], "size": [6, 1], "color": "#5a3a2b" },
+    { "pos": [16, 7], "size": [10, 0.5], "color": "#6b4433" },
+    { "pos": [8, 8], "size": [4, 0.5], "color": "#7a4b35" },
+    { "pos": [24, 8], "size": [4, 0.5], "color": "#7a4b35" }
+  ],
+  "hazards": [
+    { "type": "lava", "pos": [16, 0.8], "size": [9, 0.6], "damage": 999 },
+    { "type": "barrel", "pos": [9, 3.9], "radius": 0.45, "damage": 50 },
+    { "type": "barrel", "pos": [23, 3.9], "radius": 0.45, "damage": 50 }
+  ],
+  "weaponSpawns": { "interval": [5, 9], "firstDrop": 4, "area": [[4, 16.5], [28, 17]] },
+  "background": "#2a120d"
+}

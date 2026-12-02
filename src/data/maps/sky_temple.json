@@ -1,0 +1,18 @@
+{
+  "id": "sky_temple",
+  "name": "空中神庙",
+  "size": [32, 18],
+  "killY": -4,
+  "killX": [-6, 38],
+  "spawns": [[4, 5.4], [28, 5.4], [14, 7.4], [18, 7.4]],
+  "static": [
+    { "pos": [5.5, 5], "size": [7, 0.8], "color": "#3f4d6b" },
+    { "pos": [26.5, 5], "size": [7, 0.8], "color": "#3f4d6b" },
+    { "pos": [16, 7], "size": [8, 0.8], "color": "#46577a" },
+    { "pos": [10.5, 6.2], "size": [4, 0.4], "angle": 0.3, "color": "#5a6f9a" },
+    { "pos": [21.5, 6.2], "size": [4, 0.4], "angle": -0.3, "color": "#5a6f9a" },
+    { "pos": [16, 11], "size": [5, 0.6], "color": "#3a4863" }
+  ],
+  "weaponSpawns": { "interval": [5, 9], "firstDrop": 4, "area": [[4, 16.5], [28, 17]] },
+  "background": "#121a2a"
+}

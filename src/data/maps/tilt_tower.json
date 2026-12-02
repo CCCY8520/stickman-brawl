@@ -1,0 +1,21 @@
+{
+  "id": "tilt_tower",
+  "name": "倾斜高塔",
+  "size": [32, 18],
+  "killY": -4,
+  "killX": [-6, 38],
+  "spawns": [[3, 2.5], [29, 2.5], [13.5, 7.3], [18.5, 7.3]],
+  "static": [
+    { "pos": [4, 2], "size": [8, 1], "color": "#2f3d4a" },
+    { "pos": [28, 2], "size": [8, 1], "color": "#2f3d4a" },
+    { "pos": [16, 2], "size": [6, 1], "color": "#3a4b5b" },
+    { "pos": [10, 4.2], "size": [7, 0.5], "angle": 0.35, "color": "#4b6174" },
+    { "pos": [22, 4.2], "size": [7, 0.5], "angle": -0.35, "color": "#4b6174" },
+    { "pos": [16, 7], "size": [7, 0.6], "color": "#526b80" },
+    { "pos": [12, 9.6], "size": [6, 0.5], "angle": -0.3, "color": "#5c778f" },
+    { "pos": [20, 9.6], "size": [6, 0.5], "angle": 0.3, "color": "#5c778f" },
+    { "pos": [16, 12], "size": [6, 0.6], "color": "#526b80" }
+  ],
+  "weaponSpawns": { "interval": [5, 9], "firstDrop": 4, "area": [[4, 16.5], [28, 17]] },
+  "background": "#151d26"
+}

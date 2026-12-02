@@ -1,0 +1,23 @@
+{
+  "id": "saw_mill",
+  "name": "锯木厂",
+  "size": [32, 18],
+  "killY": -4,
+  "killX": [-6, 38],
+  "spawns": [[4, 2.5], [28, 2.5], [9, 9.3], [23, 9.3]],
+  "static": [
+    { "pos": [6, 2], "size": [12, 1], "color": "#4a3b2c" },
+    { "pos": [26, 2], "size": [12, 1], "color": "#4a3b2c" },
+    { "pos": [16, 5], "size": [8, 0.6], "color": "#5a4634" },
+    { "pos": [9, 9], "size": [5, 0.6], "color": "#6b543d" },
+    { "pos": [23, 9], "size": [5, 0.6], "color": "#6b543d" },
+    { "pos": [16, 12.5], "size": [4, 0.6], "color": "#5a4634" }
+  ],
+  "hazards": [
+    { "type": "saw", "pos": [16, 3.4], "radius": 0.7, "path": [[13, 3.4], [19, 3.4]], "speed": 2.6, "damage": 35 },
+    { "type": "saw", "pos": [16, 6.1], "radius": 0.55, "path": [[13.5, 6.1], [18.5, 6.1]], "speed": 3.2, "damage": 30 },
+    { "type": "spikes", "pos": [9, 2.8], "size": [2, 0.6], "damage": 25 }
+  ],
+  "weaponSpawns": { "interval": [4, 8], "firstDrop": 3, "area": [[2, 16.5], [30, 17]] },
+  "background": "#201a16"
+}
