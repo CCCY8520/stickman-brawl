@@ -5,12 +5,24 @@ export interface GameEvents {
   matchEnd: { winner: number; scores: number[] };
   jump: { player: number; x: number; y: number; air: boolean };
   punch: { player: number; x: number; y: number };
-  hit: { attacker: number; victim: number; x: number; y: number; damage: number; blocked: boolean };
+  hit: {
+    attacker: number;
+    victim: number;
+    x: number;
+    y: number;
+    damage: number;
+    blocked: boolean;
+    part?: string;
+    source?: 'punch' | 'bullet' | 'melee' | 'thrown' | 'explosion' | 'hazard';
+  };
   death: { player: number; x: number; y: number; cause: 'damage' | 'fall' | 'hazard' };
   fire: { player: number; weapon: string; x: number; y: number };
   pickup: { player: number; weapon: string };
   throw: { player: number; weapon: string };
   explosion: { x: number; y: number; radius: number };
+  weaponSpawn: { weapon: string; x: number; y: number };
+  weaponDrop: { player: number; weapon: string; reason: 'knocked' | 'death' | 'empty' };
+  melee: { player: number; weapon: string; x: number; y: number };
 }
 
 type Handler<T> = (payload: T) => void;

@@ -4,6 +4,7 @@ import { fighterGroups, QUERY_WORLD_ONLY } from '../../physics/groups';
 import type { PlayerInput } from '../../core/input/types';
 import type { EventBus } from '../../core/events';
 import { TUNING as T } from './tuning';
+import type { WeaponDef } from '../../data/types';
 
 type RevJoint = InstanceType<typeof RAPIER.RevoluteImpulseJoint>;
 
@@ -51,8 +52,10 @@ export class Fighter {
   private punchCd = 0;
   private punchHit = new Set<number>();
   private totalMass = 0;
-  /** Held weapon id (WeaponSystem owns the actual weapon object). */
-  weapon: unknown = null;
+  /** Held weapon (WeaponSystem owns the physical weapon; this is what the body needs to pose). */
+  weapon: { def: WeaponDef } | null = null;
+  /** World angle the front arm is forced to (melee swings). null = follow aim. */
+  armOverride: number | null = null;
 
   constructor(
     readonly index: number,
@@ -160,7 +163,7 @@ export class Fighter {
       this.bus.emit('punch', { player: this.index, x: fist.x, y: fist.y });
     }
     this.poseLegs(dt, mx);
-    this.poseArms();
+    this.poseArms(dt);
     if (this.punchT >= 0) this.updatePunch(dt, others);
   }
 
@@ -243,7 +246,7 @@ export class Fighter {
     return Math.atan2(dy, dx) + Math.PI / 2;
   }
 
-  private poseArms(): void {
+  private poseArms(dt: number): void {
     const torsoAng = this.torso.rotation();
     const aimWorld = this.limbAngleFor(this.aim.x, this.aim.y);
     const front = this.facing > 0 ? 'R' : 'L';
@@ -258,11 +261,32 @@ export class Fighter {
       this.motor(`elbow${back}`, 1.6 * this.facing, T.armK, T.armD, T.armMax);
       return;
     }
+    if (this.weapon) {
+      const tgt = this.armOverride ?? aimWorld;
+      this.motor(`shoulder${front}`, wrap(tgt - torsoAng), T.punchK, T.punchD, T.punchMax);
+      this.motor(`elbow${front}`, 0, T.punchK, T.punchD, T.punchMax);
+      this.assist(`upperArm${front}`, tgt, T.armAssistKp, T.armAssistKd, dt);
+      this.assist(`lowerArm${front}`, tgt, T.armAssistKp, T.armAssistKd, dt);
+      const twoHanded = this.weapon.def.kind === 'gun' && this.weapon.def.body.w > 0.6;
+      if (twoHanded) {
+        this.motor(`shoulder${back}`, wrap(aimWorld - torsoAng), T.armK * 1.5, T.armD, T.armMax);
+        this.motor(`elbow${back}`, 0.9 * this.facing, T.armK, T.armD, T.armMax);
+      } else {
+        this.motor(`shoulder${back}`, 0.3 * this.facing, T.armK * 0.4, T.armD, T.armMax * 0.5);
+        this.motor(`elbow${back}`, 0.8 * this.facing, T.armK * 0.4, T.armD, T.armMax * 0.5);
+      }
+      this.motor('neck', 0, T.neckK, T.neckD, 60);
+      return;
+    }
     if (this.punchT >= 0) {
       const windup = this.punchT < T.punchActive[0];
       const tgt = windup ? this.limbAngleFor(-this.aim.x, -0.2) : aimWorld;
       this.motor(`shoulder${front}`, wrap(tgt - torsoAng), T.punchK, T.punchD, T.punchMax);
       this.motor(`elbow${front}`, windup ? 1.8 * this.facing : 0, T.punchK, T.punchD, T.punchMax);
+      if (!windup) {
+        this.assist(`upperArm${front}`, tgt, T.armAssistKp, T.armAssistKd, dt);
+        this.assist(`lowerArm${front}`, tgt, T.armAssistKp, T.armAssistKd, dt);
+      }
     } else {
       // guard: front arm loosely toward aim, slightly bent
       this.motor(`shoulder${front}`, wrap(aimWorld - torsoAng), T.armK, T.armD, T.armMax);
@@ -307,11 +331,18 @@ export class Fighter {
   }
 
   /** Apply damage + knockback. Used by punches now, by weapons/hazards later. */
-  takeHit(attacker: number, damage: number, impulse: { x: number; y: number }, at: { x: number; y: number }, part: PartName = 'torso'): void {
+  takeHit(
+    attacker: number,
+    damage: number,
+    impulse: { x: number; y: number },
+    at: { x: number; y: number },
+    part: PartName = 'torso',
+    source: 'punch' | 'bullet' | 'melee' | 'thrown' | 'explosion' | 'hazard' = 'punch',
+  ): void {
     if (!this.alive) return;
     // blocking works if attacker is in front
     const fromFront = Math.sign(at.x - this.position.x) === this.facing;
-    const blocked = this.blocking && fromFront;
+    const blocked = this.blocking && fromFront && source !== 'explosion' && source !== 'hazard';
     const dmgScale = (blocked ? T.blockDamageScale : 1) * (part === 'head' ? 2 : 1);
     const kbScale = blocked ? T.blockKnockbackScale : 1;
     const dmg = Math.round(damage * dmgScale);
@@ -320,7 +351,7 @@ export class Fighter {
     body.applyImpulse({ x: impulse.x * kbScale, y: impulse.y * kbScale }, true);
     this.torso.applyImpulse({ x: impulse.x * kbScale * 0.5, y: impulse.y * kbScale * 0.5 }, true);
     if (!blocked) this.stun = Math.max(this.stun, T.stunOnHit);
-    this.bus.emit('hit', { attacker, victim: this.index, x: at.x, y: at.y, damage: dmg, blocked });
+    this.bus.emit('hit', { attacker, victim: this.index, x: at.x, y: at.y, damage: dmg, blocked, part, source });
     if (this.hp <= 0) this.kill('damage');
   }
 
@@ -334,6 +365,20 @@ export class Fighter {
   }
 
   // ---------- helpers ----------
+  /**
+   * Extra PD torque straight on a limb toward a WORLD angle. Joint motors alone sag under gravity
+   * (they only push relative to the torso), so aiming limbs get this assist for accuracy.
+   */
+  private assist(name: PartName, worldAngle: number, kp: number, kd: number, dt: number): void {
+    const p = this.parts.get(name);
+    if (!p) return;
+    const b = p.body;
+    const len = p.halfLen * 2;
+    const inertia = (b.mass() * len * len) / 3;
+    const err = wrap(worldAngle - b.rotation());
+    b.applyTorqueImpulse(inertia * (kp * err - kd * (b.angvel() - this.torso.angvel())) * dt, true);
+  }
+
   private motor(name: JointName, target: number, k: number, d: number, max: number): void {
     const j = this.joints.get(name);
     if (!j) return;
@@ -343,6 +388,16 @@ export class Fighter {
 
   private forEachBody(fn: (b: Body) => void): void {
     for (const p of this.parts.values()) fn(p.body);
+  }
+
+  get aimAngle(): number {
+    return Math.atan2(this.aim.y, this.aim.x);
+  }
+
+  /** Is this collider one of the given arm parts (used for weapon knock-away). */
+  isFrontArm(part: string): boolean {
+    const s = this.facing > 0 ? 'R' : 'L';
+    return part === `upperArm${s}` || part === `lowerArm${s}`;
   }
 
   fistPos(): { x: number; y: number } {
