@@ -5,14 +5,17 @@ import { Rng } from './core/rng';
 import { RoundSystem } from './systems/RoundSystem';
 import { WeaponSystem } from './systems/WeaponSystem';
 import { HazardSystem } from './systems/HazardSystem';
+import { ItemSystem } from './systems/ItemSystem';
 import type { InputSource, PlayerInput } from './core/input/types';
 import { emptyInput } from './core/input/types';
-import type { MapDef, WeaponDef } from './data/types';
+import type { ItemDef, MapDef, WeaponDef } from './data/types';
 import { mergeWeaponDefs } from './systems/weapons/builtin';
 
 export interface GameOptions {
   maps: MapDef[];
   weapons: WeaponDef[];
+  /** 道具定义（T11）；不传就没有道具 */
+  items?: ItemDef[];
   inputs: InputSource[]; // one per player (2..4)
   seed?: number;
   winScore?: number;
@@ -46,6 +49,7 @@ export class Game {
   fighters: Fighter[] = [];
   weapons!: WeaponSystem;
   hazards!: HazardSystem;
+  items!: ItemSystem;
   private mapIndex = 0;
   private lastInputs: PlayerInput[] = [];
   time = 0;
@@ -107,6 +111,7 @@ export class Game {
     this.hazards?.destroy();
     this.hazards = new HazardSystem(this.phys, this.bus, this.weapons);
     this.hazards.reset(this.map);
+    this.items = new ItemSystem(this.phys, this.bus, this.rng, this.opts.items ?? [], this.map);
     this.bus.emit('roundStart', { round: this.rounds.round });
   }
 
@@ -122,6 +127,7 @@ export class Game {
     }
     if (fighting) this.weapons.update(dt, this.fighters, inputs);
     this.hazards.update(dt, this.fighters);
+    if (fighting) this.items.update(dt, this.fighters);
     this.phys.step();
 
     // out of bounds
