@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
-// GitHub Pages serves the site under /stickman-brawl/
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? '/stickman-brawl/' : '/',
+// 本地预览与 Pages 部署使用同一个构建产物。
+export default defineConfig(({ command, isPreview }) => ({
+  base: command === 'build' || isPreview ? '/stickman-brawl/' : '/',
   server: { host: true },
 }));
