@@ -28,6 +28,20 @@ export interface UIOptions {
   setPlayers?: (gamepads: number[]) => void;
   /** 人机对战：1v1 = P1 对 1 个电脑；2v2 = P1 + 电脑队友 对 2 个电脑。未接入时标题菜单不显示人机入口。 */
   startPve?: (mode: PveMode, level: BotLevel) => void;
+  /** 打开局域网联机大厅。未接入时标题菜单不显示联机入口。 */
+  openLan?: () => void;
+  /** 联机对局状态（联机时暂停菜单不暂停模拟、只有房主能再来一局） */
+  net?: NetUIHooks;
+}
+
+export interface NetUIHooks {
+  /** 是否正在联机对局 */
+  active(): boolean;
+  isHost(): boolean;
+  /** 房主：所有人一起再来一局 */
+  rematch(): void;
+  /** 离开联机（回到标题时调用） */
+  leave(): void;
 }
 
 export type PveMode = '1v1' | '2v2';
@@ -37,6 +51,10 @@ export interface UIController {
   refreshBindings(): void;
   /** 等同按 Esc：仅在游玩中生效。 */
   pause(): void;
+  /** 联机对局开始 / 再来一局：重建 HUD 并切到对局画面（Game 已由联机会话配置好）。 */
+  enterGame(): void;
+  /** 回到标题（联机断开时调用） */
+  toTitle(): void;
   /** 移除全部 DOM、事件监听和动画循环。 */
   unmount(): void;
 }
@@ -113,6 +131,9 @@ class UIRoot implements UIController {
 
   // 暂停页
   private resumeBtn!: HTMLButtonElement;
+  private restartBtn!: HTMLButtonElement;
+  private pauseTitle!: HTMLElement;
+  private pauseHint!: HTMLElement;
   private settingsBtn!: HTMLButtonElement;
   private volumeInput!: HTMLInputElement;
   private volumeValue!: HTMLElement;
@@ -187,6 +208,26 @@ class UIRoot implements UIController {
     this.openPause();
   }
 
+  enterGame(): void {
+    this.game.paused = false;
+    if (this.hudEl) {
+      this.hudEl.remove();
+      this.hudCards.length = 0;
+      this.buildHud();
+    }
+    this.bannerKey = '';
+    this.setScreen('game');
+    this.updateHud();
+  }
+
+  toTitle(): void {
+    this.showTitle();
+  }
+
+  private get netActive(): boolean {
+    return !!this.opts.net?.active();
+  }
+
   unmount(): void {
     cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKeyDown);
@@ -222,6 +263,12 @@ class UIRoot implements UIController {
         b.dataset.mode = mode;
         actions.append(b);
       }
+    }
+    if (this.opts.openLan) {
+      const b = el('button', 'sb-btn', '局域网联机');
+      b.type = 'button';
+      b.dataset.act = 'lan';
+      actions.append(b);
     }
 
     // 电脑难度
@@ -281,11 +328,13 @@ class UIRoot implements UIController {
     screen.dataset.screen = 'paused';
     const panel = el('div', 'sb-panel sb-menu-panel');
 
-    panel.append(el('h2', 'sb-panel-title', '已暂停'));
+    this.pauseTitle = el('h2', 'sb-panel-title', '已暂停');
+    panel.append(this.pauseTitle);
 
     const menu = el('div', 'sb-menu');
     this.resumeBtn = menuButton('继续游戏', 'resume');
     const restartBtn = menuButton('重新开始', 'restart');
+    this.restartBtn = restartBtn;
     this.settingsBtn = menuButton('改键', 'settings');
     const titleBtn = menuButton('回到标题', 'title');
     menu.append(this.resumeBtn, restartBtn, this.settingsBtn, titleBtn);
@@ -320,6 +369,7 @@ class UIRoot implements UIController {
 
     const hint = el('p', 'sb-hint sb-hint-center');
     hint.innerHTML = '按 <kbd class="sb-kbd">Esc</kbd> 继续游戏';
+    this.pauseHint = hint;
 
     panel.append(menu, volumeRow, hint);
     screen.append(panel);
@@ -405,7 +455,7 @@ class UIRoot implements UIController {
     this.bannerEl.append(this.bannerKicker, this.bannerMain);
 
     const hint = el('div', 'sb-hud-hint');
-    hint.innerHTML = '<kbd class="sb-kbd">Esc</kbd> 暂停';
+    hint.innerHTML = `<kbd class="sb-kbd">Esc</kbd> ${this.netActive ? '菜单' : '暂停'}`;
 
     hud.append(top, this.bannerEl, hint);
     this.container.append(hud);
@@ -426,6 +476,7 @@ class UIRoot implements UIController {
   }
 
   private showTitle(): void {
+    if (this.netActive) this.opts.net!.leave();
     this.game.paused = true;
     this.opts.setPlayers?.([]); // 回到默认的双人键盘配置（标题页的键位卡按 2 人显示）
     this.bindings = loadBindings();
@@ -472,7 +523,10 @@ class UIRoot implements UIController {
       row.append(el('span', 'sb-result-score', `${score} 分`));
       this.resultsScores.append(row);
     });
-    this.againBtn.focus({ preventScroll: true });
+    const waitHost = this.netActive && !this.opts.net!.isHost();
+    this.againBtn.disabled = waitHost;
+    this.againBtn.textContent = waitHost ? '等待房主再来一局' : '再来一局';
+    (waitHost ? this.resultsScores : this.againBtn).focus({ preventScroll: true });
   }
 
   private pname(i: number): string {
@@ -489,7 +543,13 @@ class UIRoot implements UIController {
 
   private openPause(): void {
     if (this.screenState !== 'game' || this.game.rounds.phase === 'matchOver') return;
-    this.game.paused = true;
+    const net = this.netActive;
+    // 联机时菜单只是盖在上面，模拟不停
+    if (!net) this.game.paused = true;
+    this.pauseTitle.textContent = net ? '联机菜单' : '已暂停';
+    this.pauseHint.innerHTML = net ? '联机中游戏不会暂停 · 按 <kbd class="sb-kbd">Esc</kbd> 回到对局 · 回到标题会离开房间' : '按 <kbd class="sb-kbd">Esc</kbd> 继续游戏';
+    this.restartBtn.disabled = net && !this.opts.net!.isHost();
+    this.restartBtn.textContent = net ? (this.opts.net!.isHost() ? '所有人重新开始' : '重新开始（仅房主）') : '重新开始';
     this.syncVolumeUI();
     this.setScreen('paused');
     this.resumeBtn.focus({ preventScroll: true });
@@ -505,6 +565,11 @@ class UIRoot implements UIController {
 
   private restartNow(): void {
     if (this.screenState !== 'paused' && this.screenState !== 'results') return;
+    if (this.netActive) {
+      // 联机：房主发起，所有机器在同一帧重开后由会话调用 enterGame
+      if (this.opts.net!.isHost()) this.opts.net!.rematch();
+      return;
+    }
     this.game.restartMatch();
     this.game.paused = false;
     this.bannerKey = '';
@@ -925,6 +990,9 @@ class UIRoot implements UIController {
       case 'start':
         this.showJoin();
         break;
+      case 'lan':
+        this.opts.openLan?.();
+        break;
       case 'pve':
         this.startPve(node.dataset.mode as PveMode);
         break;
@@ -967,7 +1035,7 @@ class UIRoot implements UIController {
   };
 
   private onVisibility = (): void => {
-    if (document.hidden && this.screenState === 'game') this.openPause();
+    if (document.hidden && this.screenState === 'game' && !this.netActive) this.openPause();
   };
 }
 

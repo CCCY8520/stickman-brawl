@@ -1,6 +1,6 @@
 # 火柴人大乱斗 Stickman Brawl
 
-浏览器版本地多人物理火柴人格斗（灵感来自 Steam《Stick Fight: The Game》）。同一台电脑 2 人对战，架构预留 4 人。
+浏览器版物理火柴人格斗（灵感来自 Steam《Stick Fight: The Game》）。同一台电脑 2–4 人对战（P3/P4 用手柄）、人机 1v1 / 2v2，以及局域网联机 2–4 人（见 docs/NETPLAY.md）。
 
 ## 运行
 
