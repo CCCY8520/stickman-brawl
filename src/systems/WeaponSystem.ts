@@ -7,9 +7,9 @@ import type { MapDef, WeaponDef } from '../data/types';
 import type { PlayerInput } from '../core/input/types';
 import { G_ALL, G_PROJECTILE, G_WEAPON, G_WORLD, QUERY_WORLD_ONLY, fighterBit, groups } from '../physics/groups';
 import { Weapon } from './weapons/Weapon';
+import { Spawner } from './weapons/Spawner';
 
 export const WEAPON_TUNING = {
-  maxLoose: 4,
   autoPickupRange: 0.75,
   interactPickupRange: 1.4,
   throwSpeed: 15,
@@ -72,7 +72,7 @@ export class WeaponSystem {
   readonly blasts: Blast[] = [];
   /** 落点提示（渲染层只读；首件空投会提前预告） */
   readonly dropHints: DropHint[] = [];
-  private spawnT = 0;
+  private spawner: Spawner;
   private map: MapDef | null = null;
   private pendingHits: GameEvents['hit'][] = [];
   private unsub: () => void;
@@ -89,6 +89,8 @@ export class WeaponSystem {
     private defs: WeaponDef[],
   ) {
     this.unsub = bus.on('hit', (e) => this.pendingHits.push(e));
+    this.spawner = new Spawner(rng, defs, this.spawn.bind(this));
+    this.spawner.dropFirst = () => this.dropPlannedFirst();
   }
 
   destroy(): void {
@@ -97,7 +99,7 @@ export class WeaponSystem {
 
   resetRound(map: MapDef): void {
     this.map = map;
-    this.spawnT = map.weaponSpawns?.firstDrop ?? 4;
+    this.spawner.reset(map.weaponSpawns);
     this.firstDropPending = !!map.weaponSpawns && this.defs.length > 0;
     this.pendingFirst = null;
     this.dropHints.length = 0;
@@ -155,12 +157,11 @@ export class WeaponSystem {
   }
 
   // ---------------------------------------------------------------- spawning
+  // 掉落计时与上限在 Spawner；这里只负责首件空投的预告和落点。
   private updateSpawner(dt: number): void {
     const ws = this.map?.weaponSpawns;
     if (!ws || this.defs.length === 0) return;
-
-    // 首件空投：先预告落点（双方出生点连线的中点），再从落点正上方落下。
-    if (this.firstDropPending && !this.pendingFirst && this.spawnT <= W.firstDropTelegraph) {
+    if (this.firstDropPending && !this.pendingFirst && this.spawner.dropCount === 0 && this.spawner.timeLeft <= W.firstDropTelegraph) {
       this.pendingFirst = this.planFirstDrop(ws);
       if (this.pendingFirst) {
         this.dropHints.push({
@@ -171,39 +172,26 @@ export class WeaponSystem {
         this.firstDropPending = false; // 没有可用落点就退回普通随机掉落
       }
     }
+    this.spawner.update(dt, this.fighters, this.weapons);
+  }
 
-    this.spawnT -= dt;
-    if (this.spawnT > 0) return;
-
-    if (this.firstDropPending) {
-      this.firstDropPending = false;
-      const planned = this.pendingFirst;
-      this.pendingFirst = null;
-      this.spawnT = this.rng.range(ws.interval[0], ws.interval[1]);
-      if (!planned) return;
-      const w = this.spawn(planned.def.id, planned.x, planned.top, 0); // 垂直下落，落点与提示对齐
-      if (!w) return;
-      w.body.setAngvel(0, true);
-      const hint = this.dropHints.find((h) => h.first && !h.falling);
-      if (hint) {
-        hint.falling = true;
-        hint.weapon = w;
-        hint.t = 0; // 下落阶段重新计时：落地判定要等真正开始下坠后再生效
-        hint.ttl = 2.6;
-      }
-      return;
+  /** Spawner 到点时调用：把预告好的首件武器从落点正上方垂直放下。 */
+  private dropPlannedFirst(): Weapon | null {
+    const planned = this.pendingFirst;
+    this.firstDropPending = false;
+    this.pendingFirst = null;
+    if (!planned) return null;
+    const w = this.spawn(planned.def.id, planned.x, planned.top, 0);
+    if (!w) return null;
+    w.body.setAngvel(0, true);
+    const hint = this.dropHints.find((h) => h.first && !h.falling);
+    if (hint) {
+      hint.falling = true;
+      hint.weapon = w;
+      hint.t = 0; // 下落阶段重新计时：落地判定要等真正开始下坠后再生效
+      hint.ttl = 2.6;
     }
-
-    this.spawnT = this.rng.range(ws.interval[0], ws.interval[1]);
-    const loose = this.weapons.filter((w) => w.holder < 0).length;
-    if (loose >= W.maxLoose) return;
-    const pool = ws.pool ? this.defs.filter((d) => ws.pool!.includes(d.id)) : this.defs;
-    if (pool.length === 0) return;
-    const def = this.rng.weighted(pool);
-    const [[x0, y0], [x1, y1]] = ws.area;
-    const t = this.rng.next();
-    const w = this.spawn(def.id, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, this.rng.range(-0.5, 0.5));
-    w?.body.setAngvel(this.rng.range(-3, 3), true);
+    return w;
   }
 
   /**
