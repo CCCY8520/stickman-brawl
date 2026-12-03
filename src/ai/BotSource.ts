@@ -107,9 +107,12 @@ export class BotSource implements InputSource {
     if (this.blindT > 0.8 && this.detourT <= 0) {
       this.detourT = 1.4;
       this.blindT = 0;
-      const side = Math.abs(pos.x - target.position.x) < 2 ? this.wanderDir : Math.sign(pos.x - target.position.x) || 1;
-      this.detourX = target.position.x + side * 5;
-      this.wanderDir *= -1;
+      // 绕路：去自己这一侧离目标 5 米外的位置（重叠时随机选边），不来回换边
+      const side = Math.abs(pos.x - target.position.x) < 1.5 ? this.wanderDir : Math.sign(pos.x - target.position.x) || 1;
+      const [mw] = this.game.map.size;
+      this.detourX = Math.max(1.5, Math.min(mw - 1.5, target.position.x + side * 5));
+      if (Math.abs(this.detourX - pos.x) < 1) this.detourX = target.position.x - side * 5; // 已经在那了：换到另一边
+      this.detourT = 2.2;
     }
     const goal = this.detourT > 0 ? { x: this.detourX, y: pos.y } : (this.goal ?? this.seen);
     let dx = goal.x - pos.x;
@@ -131,6 +134,13 @@ export class BotSource implements InputSource {
     }
     // 空中掉落时救一下：二段跳
     if (!me.grounded && me.torso.linvel().y < -4 && !this.groundBelow(pos) && this.jumpCd <= 0) this.jump(out);
+    // 站在危险区（激光要开、锯片过来）：往远离的一侧跑
+    if (g.hazards?.dangerAt(pos.x, pos.y, 0.2)) {
+      const l = g.hazards.dangerAt(pos.x - 1.5, pos.y);
+      const r = g.hazards.dangerAt(pos.x + 1.5, pos.y);
+      if (l !== r) dir = l ? 1 : -1;
+      else if (me.grounded) this.jump(out);
+    }
     if (dir > 0) out.add('right');
     else if (dir < 0) out.add('left');
 
@@ -255,7 +265,10 @@ export class BotSource implements InputSource {
   }
 
   private groundAhead(pos: V, dir: number, ahead: number): boolean {
-    return this.groundBelow({ x: pos.x + dir * ahead, y: pos.y });
+    const x = pos.x + dir * ahead;
+    // 前方有机关也当作「没路」
+    if (this.game.hazards?.dangerAt(x, pos.y)) return false;
+    return this.groundBelow({ x, y: pos.y });
   }
 
   private groundBelow(p: V): boolean {

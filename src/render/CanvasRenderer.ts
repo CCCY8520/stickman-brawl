@@ -1,3 +1,4 @@
+import { drawHazards } from './hazardArt';
 import { drawWeapon } from './weaponArt';
 import type { Game } from '../game';
 import { Camera } from './Camera';
@@ -44,6 +45,7 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
+    drawHazards(ctx, cam, game);
     for (const f of game.fighters) this.drawFighter(f);
     this.drawWeapons(game);
     for (const o of this.overlays) o(ctx, cam, game);

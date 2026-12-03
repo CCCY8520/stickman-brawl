@@ -1,6 +1,6 @@
 import { RAPIER } from '../../physics/rapier';
 import type { Body, Collider, PhysicsWorld } from '../../physics/PhysicsWorld';
-import { fighterGroups, QUERY_WORLD_ONLY } from '../../physics/groups';
+import { fighterBit, fighterGroups, groups, G_HAZARD, G_WEAPON, G_WORLD, QUERY_WORLD_ONLY } from '../../physics/groups';
 import type { PlayerInput } from '../../core/input/types';
 import type { EventBus } from '../../core/events';
 import { TUNING as T } from './tuning';
@@ -365,7 +365,7 @@ export class Fighter {
     this.torso.applyImpulse({ x: impulse.x * kbScale * 0.5, y: impulse.y * kbScale * 0.5 }, true);
     if (!blocked) this.stun = Math.max(this.stun, T.stunOnHit);
     this.bus.emit('hit', { attacker, victim: this.index, x: at.x, y: at.y, damage: dmg, blocked, part, source });
-    if (this.hp <= 0) this.kill('damage');
+    if (this.hp <= 0) this.kill(source === 'hazard' ? 'hazard' : 'damage');
   }
 
   kill(cause: 'damage' | 'fall' | 'hazard'): void {
@@ -373,6 +373,8 @@ export class Fighter {
     this.alive = false;
     this.hp = Math.min(this.hp, 0);
     for (const name of this.joints.keys()) this.motor(name, 0, 0, 0.5, 5); // go limp
+    // 尸体不再挡活人：只和地形、武器、机关碰撞（子弹仍能打到尸体）
+    for (const part of this.parts.values()) part.collider.setCollisionGroups(groups(fighterBit(this.index), G_WORLD | G_WEAPON | G_HAZARD));
     const p = this.position;
     this.bus.emit('death', { player: this.index, x: p.x, y: p.y, cause });
   }
