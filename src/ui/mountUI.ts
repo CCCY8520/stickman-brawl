@@ -19,6 +19,11 @@ export interface UIOptions {
   volume?: number;
   /** 在对战画面显示玩家状态与回合信息。 */
   hud?: boolean;
+  /**
+   * 开局前按加入情况设置玩家：参数是加入 P3/P4 的手柄序号（navigator.getGamepads 的下标）。
+   * 未接入时只能 2 人对战。
+   */
+  setPlayers?: (gamepads: number[]) => void;
 }
 
 export interface UIController {
@@ -73,7 +78,12 @@ class UIRoot implements UIController {
   private screenState: UIScreen = 'title';
   private bindings: KeyBinding[];
   private readonly joined: boolean[];
+  /** 键盘玩家数（P1/P2） */
   private readonly interactiveSlots: number;
+  /** P3/P4 绑定的手柄序号，null = 空位 */
+  private readonly padOf: (number | null)[] = [null, null];
+  /** 上一帧各手柄 A / Start 是否按下（只认按下沿） */
+  private padPrev = new Map<number, { a: boolean; start: boolean }>();
   private pendingWinScore = 5;
   private volume: number;
 
@@ -127,7 +137,7 @@ class UIRoot implements UIController {
     this.opts = opts;
     this.volume = Math.min(1, Math.max(0, opts.volume ?? 0.8));
     this.bindings = loadBindings();
-    this.interactiveSlots = Math.min(game.playerCount, this.bindings.length);
+    this.interactiveSlots = Math.min(2, game.playerCount, this.bindings.length);
     this.joined = new Array<boolean>(this.interactiveSlots).fill(false);
 
     this.container = el('div', 'sb-ui');
@@ -387,6 +397,7 @@ class UIRoot implements UIController {
     this.game.paused = true;
     this.bindings = loadBindings();
     this.joined.fill(false);
+    this.padOf.fill(null);
     this.renderTitleControls();
     this.renderJoinSlots();
     this.renderScoreChips();
@@ -399,6 +410,8 @@ class UIRoot implements UIController {
     this.game.paused = true;
     this.bindings = loadBindings();
     this.joined.fill(false);
+    this.padOf.fill(null);
+    this.padPrev = this.readPads(); // 已经按着的键不算加入
 
     this.renderTitleControls();
     this.renderJoinSlots();
@@ -456,9 +469,16 @@ class UIRoot implements UIController {
 
   private startMatch(): void {
     if (this.screenState !== 'join' || !this.allJoined()) return;
+    const pads = this.padOf.filter((p): p is number => p !== null);
+    this.opts.setPlayers?.(pads);
     this.game.rounds.winScore = this.pendingWinScore;
     this.game.paused = false;
     this.game.restartMatch();
+    if (this.hudEl) {
+      this.hudEl.remove();
+      this.hudCards.length = 0;
+      this.buildHud();
+    }
     this.bannerKey = '';
     this.setScreen('game');
     this.updateHud();
@@ -554,8 +574,10 @@ class UIRoot implements UIController {
         }
         slot.append(keyHint);
       } else {
-        slot.append(el('p', 'sb-slot-state', '手柄（即将支持）'));
-        slot.append(el('p', 'sb-slot-key', '暂不可加入'));
+        const pad = this.padOf[i - 2] ?? null;
+        if (pad !== null) slot.classList.add('is-joined');
+        slot.append(el('p', 'sb-slot-state', pad !== null ? `已加入 · 手柄 ${pad + 1}` : '手柄可选'));
+        slot.append(el('p', 'sb-slot-key', pad !== null ? '按 B 退出' : this.opts.setPlayers ? '手柄按 A 加入' : '暂不可加入'));
       }
 
       this.slotsRow.append(slot);
@@ -580,7 +602,7 @@ class UIRoot implements UIController {
     this.joinStartBtn.textContent = ready ? '开始对战' : '等待玩家加入…';
     this.joinHint.textContent = ready
       ? '全员就位，按 Enter 开始对战'
-      : `按各自的攻击键加入（${this.joined.filter(Boolean).length}/${this.interactiveSlots}）`;
+      : `按各自的攻击键加入（${this.joined.filter(Boolean).length}/${this.interactiveSlots}），手柄按 A 加入 P3/P4`;
   }
 
   private syncVolumeUI(): void {
@@ -594,7 +616,46 @@ class UIRoot implements UIController {
   private tick = (): void => {
     this.raf = requestAnimationFrame(this.tick);
     if (this.screenState === 'game') this.updateHud();
+    else if (this.screenState === 'join' && this.opts.setPlayers) this.pollPadJoin();
   };
+
+  /** 读取所有手柄的 A（0）、B（1）、Start（9）按下状态。 */
+  private readPads(): Map<number, { a: boolean; start: boolean; b?: boolean }> {
+    const out = new Map<number, { a: boolean; start: boolean; b?: boolean }>();
+    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of pads) {
+      if (!pad) continue;
+      out.set(pad.index, { a: !!pad.buttons[0]?.pressed, b: !!pad.buttons[1]?.pressed, start: !!pad.buttons[9]?.pressed });
+    }
+    return out;
+  }
+
+  /** 加入界面：手柄按 A 加入 P3/P4，B 退出，Start 开始（全员就位时）。 */
+  private pollPadJoin(): void {
+    const now = this.readPads();
+    let changed = false;
+    for (const [index, st] of now) {
+      const prev = this.padPrev.get(index) as { a: boolean; start: boolean; b?: boolean } | undefined;
+      const seat = this.padOf.indexOf(index);
+      if (st.a && !prev?.a && seat < 0) {
+        const free = this.padOf.indexOf(null);
+        if (free >= 0) {
+          this.padOf[free] = index;
+          changed = true;
+        }
+      } else if (st.b && !prev?.b && seat >= 0) {
+        this.padOf[seat] = null;
+        changed = true;
+      } else if (st.start && !prev?.start && seat >= 0) {
+        this.startMatch();
+      }
+    }
+    this.padPrev = now;
+    if (changed) {
+      this.renderJoinSlots();
+      this.renderJoinFooter();
+    }
+  }
 
   private updateHud(): void {
     if (!this.hudEl) return;
