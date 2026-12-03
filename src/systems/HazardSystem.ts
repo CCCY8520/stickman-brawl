@@ -25,7 +25,7 @@ export const HAZARD_TUNING = {
   lavaDamage: 35,
   lavaLift: 9,
   sawCooldown: 0.4,
-  sawKnockback: 14,
+  sawKnockback: 7.5,
   spikeDamage: 999,
   laserOn: 2,
   laserOff: 2,
@@ -282,7 +282,8 @@ export class HazardSystem {
         const b = d.path[d.path.length - 1];
         const minX = Math.min(a[0], b[0]) - (d.radius ?? 0.6) - margin;
         const maxX = Math.max(a[0], b[0]) + (d.radius ?? 0.6) + margin;
-        if (x > minX && x < maxX && Math.abs(y - h.y) < 1.6 && Math.abs(x - h.x) < 2.2) return true;
+        // 整条锯片轨道都算危险（锯片来回很快，电脑来不及躲）
+        if (x > minX && x < maxX && Math.abs(y - h.y) < 1.8) return true;
       } else if (d.type === 'laser' && (h.on || h.warn || h.t > H.laserOff - 1.2)) {
         // 点到激光线段的距离
         const vx = h.ex - h.x;

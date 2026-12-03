@@ -66,6 +66,16 @@ export class Fighter {
   grounded = false;
   blocking = false;
   stun = 0;
+  /** 格挡耐久 0..100（T13）；渲染按比例缩小盾 */
+  blockHp = T.blockHpMax;
+  private blockIdle = 0;
+  /** 破盾后要等耐久回到一定值才能再举盾 */
+  private guardBroken = false;
+  /** 倒地剩余时间（含起身阶段） */
+  downT = 0;
+  private wallJumpCd = 0;
+  /** 关节 PD 的整体倍率（倒地时很小，起身时拉回） */
+  private pdScale = 1;
   private airJumpsLeft = T.airJumps;
   private sinceGrounded = 0;
   private walkPhase = 0;
@@ -178,9 +188,13 @@ export class Fighter {
     if (!this.alive) return;
     this.stun = Math.max(0, this.stun - dt);
     this.punchCd = Math.max(0, this.punchCd - dt);
+    this.wallJumpCd = Math.max(0, this.wallJumpCd - dt);
+    // 倒地：前段几乎没有 PD（纯布偶），后段把 PD 拉回来站起
+    this.downT = Math.max(0, this.downT - dt);
+    this.pdScale = this.downT > T.getupTime ? T.knockdownPd : this.downT > 0 ? T.knockdownPd + (1 - T.knockdownPd) * (1 - this.downT / T.getupTime) : 1;
     const h = input.held;
     const p = input.pressed;
-    const controllable = this.stun <= 0;
+    const controllable = this.stun <= 0 && this.downT <= 0;
 
     // aim (8-dir): direction keys; horizontal defaults to facing
     const mx = (h.has('right') ? 1 : 0) - (h.has('left') ? 1 : 0);
@@ -193,8 +207,14 @@ export class Fighter {
     this.groundCheck(dt);
     this.stand(dt, controllable);
     if (controllable) this.move(dt, mx, p.has('up'));
+    else if (this.downT > 0 && this.groundDist < T.rayLen) {
+      // 倒地时在地上滑行要有摩擦，不然会一路滑出场外
+      const v = this.torso.linvel();
+      const dv = clamp(-v.x, -T.groundAccel * 0.45 * dt, T.groundAccel * 0.45 * dt);
+      this.forEachBody((b) => b.applyImpulse({ x: b.mass() * dv, y: 0 }, true));
+    }
 
-    this.blocking = controllable && h.has('block') && this.punchT < 0;
+    this.updateBlock(dt, controllable && h.has('block') && this.punchT < 0);
     if (controllable && p.has('attack') && this.punchT < 0 && this.punchCd <= 0 && !this.blocking && !this.weapon) {
       this.punchT = 0;
       this.punchHit.clear();
@@ -225,7 +245,7 @@ export class Fighter {
 
   private stand(dt: number, controllable: boolean): void {
     const torso = this.torso;
-    const k = controllable ? 1 : 0.2;
+    const k = this.downT > T.getupTime ? 0 : this.downT > 0 ? 1 - this.downT / T.getupTime : controllable ? 1 : 0.2;
     const g = -this.phys.world.gravity.y;
     // upright torque: PD toward angle 0, acceleration-style so it is mass independent
     const ang = wrap(torso.rotation());
@@ -250,6 +270,19 @@ export class Fighter {
     if (mx !== 0 || this.grounded) {
       const dv = clamp(target - v.x, -accel * dt, accel * dt);
       this.forEachBody((b) => b.applyImpulse({ x: b.mass() * dv, y: 0 }, true));
+    }
+    // 蹬墙跳：空中贴墙按跳，向墙外斜上方弹出，并刷新一次空中跳
+    if (jumpPressed && !this.grounded && this.wallJumpCd <= 0) {
+      const side = this.wallSide();
+      if (side !== 0) {
+        this.forEachBody((b) => b.setLinvel({ x: -side * T.wallJumpX, y: T.wallJumpY * this.mods.jumpScale }, true));
+        this.facing = side > 0 ? -1 : 1;
+        this.airJumpsLeft = Math.max(this.airJumpsLeft, 1);
+        this.wallJumpCd = T.wallJumpCooldown;
+        const pos = this.position;
+        this.bus.emit('jump', { player: this.index, x: pos.x, y: pos.y, air: true, wall: true });
+        return;
+      }
     }
     if (jumpPressed && (this.grounded || this.airJumpsLeft > 0)) {
       const air = !this.grounded;
@@ -361,7 +394,7 @@ export class Fighter {
         this.torso.applyImpulse({ x: -this.aim.x * T.punchSelfPush, y: 0 }, true);
       }
       // self propel a little in punch direction (Stick Fight movement tech)
-      if (this.punchT - dt < a0) this.torso.applyImpulse({ x: this.aim.x * 2.2, y: this.aim.y * 2.2 }, true);
+      if (this.punchT - dt < a0) this.torso.applyImpulse({ x: this.aim.x * T.punchLunge, y: this.aim.y * T.punchLunge }, true);
     }
     if (this.punchT > T.punchTime) {
       this.punchT = -1;
@@ -388,10 +421,23 @@ export class Fighter {
     const kbScale = (blocked ? T.blockKnockbackScale : 1) * this.mods.knockbackTaken;
     const dmg = Math.round(damage * dmgScale);
     this.hp -= dmg;
+    // 挡下的伤害消耗格挡耐久，耗尽就破盾
+    if (blocked) {
+      this.blockHp -= damage * T.blockDamageDrain;
+      this.blockIdle = 0;
+      if (this.blockHp <= 0) this.breakGuard();
+    }
     const body = this.parts.get(part)?.body ?? this.torso;
     body.applyImpulse({ x: impulse.x * kbScale, y: impulse.y * kbScale }, true);
     this.torso.applyImpulse({ x: impulse.x * kbScale * 0.5, y: impulse.y * kbScale * 0.5 }, true);
     if (!blocked) this.stun = Math.max(this.stun, T.stunOnHit);
+    // 大击退：倒地
+    const kbMag = Math.hypot(impulse.x, impulse.y) * kbScale;
+    if (!blocked && kbMag >= T.knockdownImpulse && this.downT <= 0) {
+      this.downT = T.knockdownTime + T.getupTime;
+      const p = this.position;
+      this.bus.emit('knockdown', { player: this.index, x: p.x, y: p.y });
+    }
     this.bus.emit('hit', { attacker, victim: this.index, x: at.x, y: at.y, damage: dmg, blocked, part, source });
     if (this.hp <= 0) this.kill(source === 'hazard' ? 'hazard' : 'damage');
   }
@@ -425,8 +471,44 @@ export class Fighter {
   private motor(name: JointName, target: number, k: number, d: number, max: number): void {
     const j = this.joints.get(name);
     if (!j) return;
-    j.configureMotorPosition(target, k, d);
-    j.setMotorMaxForce(max);
+    const s = this.alive ? this.pdScale : 1;
+    j.configureMotorPosition(target, k * s, d * Math.max(s, 0.3));
+    j.setMotorMaxForce(max * s);
+  }
+
+  /** 格挡耐久：举盾持续消耗，松开一会儿后恢复；破盾后要恢复到一定值才能再举 */
+  private updateBlock(dt: number, want: boolean): void {
+    if (this.guardBroken && this.blockHp >= T.blockMinToRaise) this.guardBroken = false;
+    this.blocking = want && !this.guardBroken && this.blockHp > 0;
+    if (this.blocking) {
+      this.blockIdle = 0;
+      this.blockHp -= T.blockDrain * dt;
+      if (this.blockHp <= 0) this.breakGuard();
+    } else {
+      this.blockIdle += dt;
+      if (this.blockIdle >= T.blockRegenDelay) this.blockHp = Math.min(T.blockHpMax, this.blockHp + T.blockRegen * dt);
+    }
+  }
+
+  private breakGuard(): void {
+    this.blockHp = 0;
+    this.blocking = false;
+    this.guardBroken = true;
+    this.stun = Math.max(this.stun, T.guardBreakStun);
+    const p = this.position;
+    this.bus.emit('guardBreak', { player: this.index, x: p.x, y: p.y });
+  }
+
+  /** 贴墙检测：躯干左右短射线，返回墙在哪一侧（-1 / 1），没有贴墙返回 0 */
+  private wallSide(): number {
+    const t = this.torso.translation();
+    for (const s of [this.facing, -this.facing]) {
+      for (const dy of [0.15, -0.25]) {
+        const hit = this.phys.world.castRay(new RAPIER.Ray({ x: t.x, y: t.y + dy }, { x: s, y: 0 }), T.wallCheck, true, undefined, QUERY_WORLD_ONLY);
+        if (hit) return s;
+      }
+    }
+    return 0;
   }
 
   private forEachBody(fn: (b: Body) => void): void {

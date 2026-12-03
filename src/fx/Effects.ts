@@ -636,6 +636,21 @@ export function attachEffects(bus: EventBus, renderer: CanvasRenderer): void {
     spawnDust(e.x, e.y - 0.9, e.air ? 4 : 6, 1.2);
   });
 
+  bus.on('guardBreak', (e) => {
+    if (!enabled) return;
+    // 破盾：一圈白色碎片
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * TAU;
+      spawn({ x: e.x + Math.cos(a) * 0.5, y: e.y + 0.4 + Math.sin(a) * 0.5, shape: 'dot', vx: Math.cos(a) * 4, vy: Math.sin(a) * 4 + 1, life: 0.4, size: 0.06, color: '#e8f0ff', alpha: 0.9, gravity: 4, drag: 2 });
+    }
+    addTrauma(0.35);
+  });
+
+  bus.on('knockdown', (e) => {
+    if (!enabled) return;
+    spawnDust(e.x, e.y - 0.9, 8, 1.6);
+  });
+
   bus.on('death', (e) => {
     if (!enabled) return;
     pendingDeaths.push(e);

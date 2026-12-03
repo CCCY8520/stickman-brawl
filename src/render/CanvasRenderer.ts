@@ -82,10 +82,12 @@ export class CanvasRenderer {
     }
     if (f.blocking) {
       const h = this.game!.pose(f.parts.get('head')!.body);
-      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-      ctx.lineWidth = cam.len(0.06);
+      // 盾的大小和亮度随格挡耐久变小（T13）
+      const k = Math.max(0, f.blockHp / 100);
+      ctx.strokeStyle = k < 0.3 ? `rgba(255,140,120,${0.4 + 0.4 * k})` : `rgba(255,255,255,${0.35 + 0.35 * k})`;
+      ctx.lineWidth = cam.len(0.04 + 0.05 * k);
       ctx.beginPath();
-      ctx.arc(cam.x(h.x + f.facing * 0.35), cam.y(h.y - 0.25), cam.len(0.5), -0.9, 0.9);
+      ctx.arc(cam.x(h.x + f.facing * 0.35), cam.y(h.y - 0.25), cam.len(0.25 + 0.3 * k), -0.9, 0.9);
       ctx.stroke();
     }
   }

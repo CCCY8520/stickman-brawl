@@ -3,7 +3,9 @@ export interface GameEvents {
   roundStart: { round: number };
   roundEnd: { winner: number | null; scores: number[] };
   matchEnd: { winner: number; scores: number[] };
-  jump: { player: number; x: number; y: number; air: boolean };
+  jump: { player: number; x: number; y: number; air: boolean; wall?: boolean };
+  guardBreak: { player: number; x: number; y: number };
+  knockdown: { player: number; x: number; y: number };
   punch: { player: number; x: number; y: number };
   hit: {
     attacker: number;
