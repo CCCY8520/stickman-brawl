@@ -1,0 +1,135 @@
+/* 局域网联机大厅与对局中的状态提示 */
+
+.sb-net {
+  z-index: 35;
+}
+
+.sb-net-panel {
+  width: min(760px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sb-net-sub {
+  margin: 0;
+  color: #98a1b3;
+  font-size: 14px;
+}
+
+.sb-net-error {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 90, 90, 0.12);
+  border: 1px solid rgba(255, 90, 90, 0.35);
+  color: #ffb4b4;
+  font-size: 14px;
+}
+
+.sb-net-ok {
+  margin: 0;
+  color: #8ff0a4;
+  font-weight: 700;
+}
+
+.sb-net-wait {
+  margin: 0;
+  color: #cfd6e4;
+  animation: sb-net-blink 1.4s ease-in-out infinite;
+}
+
+@keyframes sb-net-blink {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.sb-net-steps {
+  margin: 0;
+  padding-left: 22px;
+  color: #cfd6e4;
+  line-height: 1.8;
+  font-size: 15px;
+}
+
+.sb-net-code {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.sb-net-code .sb-net-label {
+  grid-column: 1 / -1;
+}
+
+.sb-net-label {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffd76a;
+}
+
+.sb-net-text {
+  width: 100%;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #343b4d;
+  background: #10131a;
+  color: #e8ecf4;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sb-net-text:focus {
+  outline: 2px solid #ffd76a;
+  outline-offset: 1px;
+}
+
+.sb-net-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sb-net-row .sb-net-label {
+  margin-right: 6px;
+}
+
+/* 对局中：等待提示与短消息 */
+.sb-net-status,
+.sb-net-toast {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 15px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+.sb-net-status {
+  top: 46%;
+  color: #ffd76a;
+}
+
+.sb-net-toast {
+  bottom: 64px;
+  color: #e8ecf4;
+}
+
+.sb-net-status.is-on,
+.sb-net-toast.is-on {
+  opacity: 1;
+}

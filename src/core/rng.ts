@@ -4,6 +4,14 @@ export class Rng {
   constructor(seed = 0x9e3779b9) {
     this.s = seed >>> 0;
   }
+  /** 重新播种（联机开局 / 再来一局时所有机器同步调用） */
+  reset(seed: number): void {
+    this.s = seed >>> 0;
+  }
+  /** 当前内部状态（联机校验用） */
+  get state(): number {
+    return this.s;
+  }
   next(): number {
     let t = (this.s = (this.s + 0x6d2b79f5) >>> 0);
     t = Math.imul(t ^ (t >>> 15), t | 1);

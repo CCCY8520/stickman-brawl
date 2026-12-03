@@ -203,6 +203,64 @@ export class Game {
     this.loadRound();
   }
 
+  /**
+   * 联机开局 / 再来一局：所有机器在同一模拟帧以同一种子调用，之后的模拟逐帧一致。
+   * 会把时间、随机数、地图顺序全部归零，与这台机器之前玩过什么无关。
+   */
+  netRestart(seed: number): void {
+    this.rng.reset(seed);
+    this.time = 0;
+    this.restartMatch();
+  }
+
+  /**
+   * 联机不同步后的补救：所有机器在同一帧用房主的比分、回合、地图序号重开当前回合。
+   */
+  netResync(meta: { seed: number; mapIndex: number; round: number; scores: number[] }): void {
+    this.rng.reset(meta.seed);
+    this.time = 0;
+    this.rounds.restartMatch();
+    this.rounds.round = meta.round;
+    for (let i = 0; i < this.rounds.scores.length; i++) this.rounds.scores[i] = meta.scores[i] ?? 0;
+    this.mapIndex = meta.mapIndex;
+    this.loadRound();
+  }
+
+  /** 当前地图在轮换里的序号（联机补救用） */
+  get mapCursor(): number {
+    return this.mapIndex;
+  }
+
+  /**
+   * 模拟状态摘要（32 位）：所有非固定刚体的位置/角度/速度、血量、回合计时、随机数状态。
+   * 联机时各机器定期比对，不一致就说明不同步了。
+   */
+  stateHash(): number {
+    let h = 0x811c9dc5;
+    const f64 = new Float64Array(1);
+    const u32 = new Uint32Array(f64.buffer);
+    const mix = (x: number) => {
+      f64[0] = x;
+      h = Math.imul(h ^ u32[0], 0x01000193);
+      h = Math.imul(h ^ u32[1], 0x01000193);
+    };
+    this.phys.world.bodies.forEach((b) => {
+      if (b.isFixed()) return;
+      const t = b.translation();
+      const v = b.linvel();
+      mix(t.x);
+      mix(t.y);
+      mix(b.rotation());
+      mix(v.x);
+      mix(v.y);
+    });
+    for (const f of this.fighters) mix(f.hp);
+    mix(this.rounds.timer);
+    mix(this.rounds.round);
+    mix(this.rng.state);
+    return h >>> 0;
+  }
+
   get inputs(): PlayerInput[] {
     return this.lastInputs;
   }
