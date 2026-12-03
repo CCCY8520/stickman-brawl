@@ -8,10 +8,10 @@ import type { Hazard } from '../systems/HazardSystem';
 export function drawHazards(ctx: CanvasRenderingContext2D, cam: Camera, game: Game): void {
   // 箱子
   for (const c of game.phys.crates) {
-    const p = c.body.translation();
+    const p = game.pose(c.body);
     ctx.save();
     ctx.translate(cam.x(p.x), cam.y(p.y));
-    ctx.rotate(-c.body.rotation());
+    ctx.rotate(-p.a);
     const w = cam.len(c.w);
     const h = cam.len(c.h);
     ctx.fillStyle = c.color;
@@ -38,13 +38,13 @@ export function drawHazards(ctx: CanvasRenderingContext2D, cam: Camera, game: Ga
         drawLava(ctx, cam, h, t);
         break;
       case 'saw':
-        drawSaw(ctx, cam, h);
+        drawSaw(ctx, cam, h, game);
         break;
       case 'laser':
         drawLaser(ctx, cam, h, t);
         break;
       case 'barrel':
-        drawBarrel(ctx, cam, h, t);
+        drawBarrel(ctx, cam, h, t, game);
         break;
     }
   }
@@ -107,7 +107,8 @@ function drawLava(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard, t: numb
   ctx.globalAlpha = 1;
 }
 
-function drawSaw(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard): void {
+function drawSaw(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard, game: Game): void {
+  const q = game.pose(h.body);
   const r = h.def.radius ?? 0.6;
   // 轨道
   const path = h.def.path;
@@ -120,7 +121,7 @@ function drawSaw(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard): void {
     ctx.stroke();
   }
   ctx.save();
-  ctx.translate(cam.x(h.x), cam.y(h.y));
+  ctx.translate(cam.x(q.x), cam.y(q.y));
   ctx.rotate(-h.angle);
   const teeth = 14;
   ctx.fillStyle = '#d7dbe3';
@@ -168,11 +169,12 @@ function drawLaser(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard, t: num
   ctx.globalAlpha = 1;
 }
 
-function drawBarrel(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard, t: number): void {
+function drawBarrel(ctx: CanvasRenderingContext2D, cam: Camera, h: Hazard, t: number, game: Game): void {
   const r = h.def.radius ?? 0.45;
+  const q = game.pose(h.body);
   ctx.save();
-  ctx.translate(cam.x(h.x), cam.y(h.y));
-  ctx.rotate(-h.body.rotation());
+  ctx.translate(cam.x(q.x), cam.y(q.y));
+  ctx.rotate(-q.a);
   const lit = h.fuse >= 0 && Math.sin(t * 50) > 0;
   ctx.fillStyle = lit ? '#ffef9a' : '#c4372b';
   const w = cam.len(r * 1.6);

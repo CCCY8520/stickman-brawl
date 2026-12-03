@@ -16,6 +16,9 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run sim:weapons
+      - run: npm run sim
+      - run: npm run validate:maps
+      - run: npm run fuzz 2
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:

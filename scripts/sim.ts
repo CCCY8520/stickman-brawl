@@ -28,7 +28,9 @@ await initPhysics();
 // P1 walks to P2 and punches repeatedly; P2 idles, then later walks off the left edge.
 const p1 = new Scripted((t) => (t < 2 ? [] : t < 3.4 ? ['right'] : t < 3.5 ? ['up'] : t > 4 && t < 9 && t % 0.4 < 0.1 ? ['attack'] : []));
 const p2 = new Scripted((t) => (t > 6 && t < 7 ? ['block', 'left'] : t > 9 ? ['left'] : []));
-const game = new Game({ maps: [arena as MapDef], weapons: [], inputs: [p1, p2], seed: 1 });
+// T5 把 arena_01 的出生点拉开了；这里把双方放近，让出拳脚本能打到
+const map: MapDef = { ...(arena as MapDef), spawns: [[12, 2.5], [16.5, 2.5], [10, 3.7], [22, 3.7]], weaponSpawns: undefined };
+const game = new Game({ maps: [map], weapons: [], inputs: [p1, p2], seed: 1 });
 let hits = 0;
 game.bus.on('hit', (e) => { hits++; console.log(`  hit p${e.attacker + 1}->p${e.victim + 1} dmg=${e.damage} blocked=${e.blocked} t=${game.time.toFixed(2)}`); });
 game.bus.on('jump', (e) => console.log(`  jump p${e.player + 1} air=${e.air}`));
@@ -46,3 +48,7 @@ for (let i = 0; i < 60 * 12; i++) {
   }
 }
 console.log('hits', hits, 'scores', game.rounds.scores);
+if (hits === 0) {
+  console.error('回归失败：出拳脚本一次都没打中');
+  process.exit(1);
+}

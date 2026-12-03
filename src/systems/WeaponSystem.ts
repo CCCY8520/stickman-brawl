@@ -50,6 +50,9 @@ export interface Projectile {
   t: number;
   body?: InstanceType<typeof RAPIER.RigidBody>; // grenades are real bodies
   dead: boolean;
+  /** 上一个固定步的位置（渲染插值） */
+  px?: number;
+  py?: number;
   // ---- T9 弹道 ----
   dist: number; maxDist: number; // 已飞行 / 最大距离
   bounces: number; pierce: number;
@@ -598,6 +601,8 @@ export class WeaponSystem {
   private updateProjectiles(dt: number): void {
     for (const p of this.projectiles) {
       if (p.dead) continue;
+      p.px = p.x;
+      p.py = p.y;
       p.t += dt;
       if (p.kind === 'grenade') {
         const t = p.body!.translation();
