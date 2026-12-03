@@ -11,7 +11,7 @@ export function drawItems(ctx: CanvasRenderingContext2D, cam: Camera, game: Game
   const t = game.time;
   for (const it of sys.items) {
     if (it.removed) continue;
-    const p = it.body.translation();
+    const p = game.pose(it.body);
     const color = it.def.color ?? '#ffffff';
     const s = cam.len(0.42);
     const bob = Math.sin(t * 4 + p.x) * cam.len(0.04);
@@ -48,7 +48,7 @@ export function drawItems(ctx: CanvasRenderingContext2D, cam: Camera, game: Game
     if (!f.alive) continue;
     const list = sys.active.get(f.index);
     if (!list || list.length === 0) continue;
-    const p = f.position;
+    const p = game.pose(f.torso);
     const cx = cam.x(p.x);
     const cy = cam.y(p.y);
     list.forEach((e, i) => {

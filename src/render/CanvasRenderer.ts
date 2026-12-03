@@ -27,7 +27,10 @@ export class CanvasRenderer {
     resize();
   }
 
-  render(game: Game, _alpha: number): void {
+  render(game: Game, alpha: number): void {
+    // 暂停时不插值（停在当前步）
+    game.renderAlpha = game.paused ? 1 : alpha;
+    this.game = game;
     const { ctx, canvas, cam } = this;
     const [mw, mh] = game.map.size;
     cam.fit(canvas.width, canvas.height, mw, mh);
@@ -53,14 +56,16 @@ export class CanvasRenderer {
     for (const o of this.overlays) o(ctx, cam, game);
   }
 
+  private game: Game | null = null;
+
   private drawFighter(f: Fighter): void {
     const { ctx, cam } = this;
     ctx.lineCap = 'round';
     ctx.strokeStyle = f.alive ? f.color : '#6b6f7a';
     ctx.fillStyle = ctx.strokeStyle;
     for (const p of f.parts.values()) {
-      const t = p.body.translation();
-      const a = p.body.rotation();
+      const t = this.game!.pose(p.body);
+      const a = t.a;
       if (p.halfLen === 0) {
         ctx.beginPath();
         ctx.arc(cam.x(t.x), cam.y(t.y), cam.len(p.radius), 0, Math.PI * 2);
@@ -76,7 +81,7 @@ export class CanvasRenderer {
       ctx.stroke();
     }
     if (f.blocking) {
-      const h = f.parts.get('head')!.body.translation();
+      const h = this.game!.pose(f.parts.get('head')!.body);
       ctx.strokeStyle = 'rgba(255,255,255,0.6)';
       ctx.lineWidth = cam.len(0.06);
       ctx.beginPath();
@@ -90,10 +95,11 @@ export class CanvasRenderer {
     const { ctx, cam } = this;
     const ws = game.weapons;
     for (const w of ws.weapons) {
-      const p = w.position;
+      const q = game.pose(w.body);
+      const p = q;
       // weaponArt mirrors local x when flip=true; rotating by π as well turns that into a local-y mirror
-      if (w.flip < 0) drawWeapon(ctx, cam, w.def, p.x, p.y, w.angle + Math.PI, true);
-      else drawWeapon(ctx, cam, w.def, p.x, p.y, w.angle, false);
+      if (w.flip < 0) drawWeapon(ctx, cam, w.def, p.x, p.y, q.a + Math.PI, true);
+      else drawWeapon(ctx, cam, w.def, p.x, p.y, q.a, false);
       if (w.holder < 0 && w.thrownBy < 0) {
         // floating label so players know what it is
         ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -119,7 +125,10 @@ export class CanvasRenderer {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    for (const p of ws.projectiles) {
+    const k = game.renderAlpha;
+    for (const p0 of ws.projectiles) {
+      // 弹丸位置在上一步与当前步之间插值
+      const p = p0.px === undefined || p0.dead ? p0 : { ...p0, x: p0.px + (p0.x - p0.px) * k, y: p0.py! + (p0.y - p0.py!) * k };
       if (p.kind === 'grenade') {
         ctx.fillStyle = '#5c7c3a';
         ctx.beginPath();

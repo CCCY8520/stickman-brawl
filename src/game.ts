@@ -57,6 +57,35 @@ export class Game {
   paused = false;
   /** 每一方的显示名 */
   sideNames: string[] = [];
+  /** 渲染插值：每个刚体上一个固定步的位姿（handle -> [x, y, angle]） */
+  private prevPose = new Map<number, [number, number, number]>();
+  /** 渲染层在每帧开始时写入的插值系数（0..1） */
+  renderAlpha = 1;
+
+  /** 插值后的刚体位姿：上一步与当前步之间按 renderAlpha 混合 */
+  pose(body: { handle: number; translation(): { x: number; y: number }; rotation(): number }): { x: number; y: number; a: number } {
+    const t = body.translation();
+    const a = body.rotation();
+    const prev = this.prevPose.get(body.handle);
+    const k = this.renderAlpha;
+    if (!prev || k >= 1) return { x: t.x, y: t.y, a };
+    let da = a - prev[2];
+    if (da > Math.PI) da -= Math.PI * 2;
+    else if (da < -Math.PI) da += Math.PI * 2;
+    // 一步里跳太远（传送、重生）就不插值
+    if (Math.abs(t.x - prev[0]) + Math.abs(t.y - prev[1]) > 3) return { x: t.x, y: t.y, a };
+    return { x: prev[0] + (t.x - prev[0]) * k, y: prev[1] + (t.y - prev[1]) * k, a: prev[2] + da * k };
+  }
+
+  private snapshotPoses(): void {
+    const m = this.prevPose;
+    m.clear();
+    this.phys.world.bodies.forEach((b) => {
+      if (b.isFixed()) return;
+      const t = b.translation();
+      m.set(b.handle, [t.x, t.y, b.rotation()]);
+    });
+  }
   /** 每名玩家的显示名 */
   playerNames: string[] = [];
   /** 玩家颜色（考虑组队配色） */
@@ -95,6 +124,7 @@ export class Game {
     this.map = maps[this.mapIndex % maps.length];
     if (this.phys) this.phys.world.free();
     this.phys = new PhysicsWorld(this.map.gravity ?? -22);
+    this.prevPose.clear();
     this.phys.buildMap(this.map);
     this.fighters = [];
     for (let i = 0; i < this.playerCount; i++) {
@@ -117,6 +147,7 @@ export class Game {
 
   fixedUpdate(dt: number): void {
     if (this.paused) return;
+    this.snapshotPoses();
     this.time += dt;
     const fighting = this.rounds.phase === 'fight' || this.rounds.phase === 'roundOver';
     const inputs = this.opts.inputs.map((src) => src.poll());
