@@ -491,6 +491,12 @@ export function attachAudio(bus: EventBus): () => void {
     emitSound('jump', () => sfxJump(pan, e.air));
   });
 
+  sub('guardBreak', (e) => {
+    const pan = panFor(e.x);
+    emitSound('block', () => sfxBlock(pan, 1));
+    emitSound('hit', () => sfxHit(pan, 0.8));
+  });
+
   sub('punch', (e) => {
     const pan = panFor(e.x);
     emitSound('punch', () => sfxPunch(pan));
