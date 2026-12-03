@@ -21,7 +21,7 @@ export interface GameOptions {
 export class Game {
   readonly bus = new EventBus();
   readonly rng: Rng;
-  readonly rounds: RoundSystem;
+  rounds: RoundSystem;
   phys!: PhysicsWorld;
   map!: MapDef;
   fighters: Fighter[] = [];
@@ -87,6 +87,14 @@ export class Game {
       this.loadRound();
     }
     if (action === 'match') this.bus.emit('matchEnd', { winner: this.rounds.lastWinner!, scores: [...this.rounds.scores] });
+  }
+
+  /** 开局前换一组玩家（2–4 人）；下一次 restartMatch 按新人数生成火柴人。 */
+  setInputs(inputs: InputSource[]): void {
+    if (inputs.length === this.opts.inputs.length && inputs.every((s, i) => s === this.opts.inputs[i])) return;
+    this.opts.inputs = inputs;
+    const old = this.rounds;
+    this.rounds = new RoundSystem(inputs.length, old.winScore, old.countdown, old.endDelay);
   }
 
   restartMatch(): void {
