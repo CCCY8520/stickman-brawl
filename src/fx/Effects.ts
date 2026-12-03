@@ -546,6 +546,71 @@ function drawSlowMo(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 }
+/**
+ * 天空武器落点提示：预告阶段青色脉冲圈，落下后金色圈 + 下落虚线 + 武器名。
+ * 只读 game.weapons.dropHints；计时来自模拟时间，暂停时自动冻结。
+ */
+function drawDropHints(ctx: CanvasRenderingContext2D, cam: Camera, game: Game): void {
+  const hints = game.weapons?.dropHints;
+  if (!hints || hints.length === 0) return;
+  for (const h of hints) {
+    const fade = Math.min(1, h.ttl / 0.3);
+    if (fade <= 0) continue;
+    const sx = cam.x(h.x);
+    const sy = cam.y(h.y);
+    const rgb = h.falling ? '255,206,96' : '110,214,255';
+    const pulse = 0.5 + 0.5 * Math.sin(h.t * (h.falling ? 10 : 6));
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    // 落点圈：外圈脉冲扩散，内圈固定，保证落点一眼可读
+    ctx.strokeStyle = `rgba(${rgb},${0.35 + 0.4 * (1 - pulse)})`;
+    ctx.lineWidth = Math.max(1.5, cam.len(0.04));
+    ctx.beginPath();
+    ctx.arc(sx, sy, cam.len(0.55 + 0.35 * pulse), 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(${rgb},0.95)`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, cam.len(0.5), 0, TAU);
+    ctx.stroke();
+    // 中心点 + 指向落点的箭头
+    ctx.fillStyle = `rgba(${rgb},0.95)`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.max(1, cam.len(0.06)), 0, TAU);
+    ctx.fill();
+    const arrowY = sy - cam.len(0.9 + 0.25 * pulse);
+    ctx.strokeStyle = `rgba(${rgb},0.95)`;
+    ctx.lineWidth = Math.max(2, cam.len(0.06));
+    ctx.beginPath();
+    ctx.moveTo(sx - cam.len(0.16), arrowY - cam.len(0.14));
+    ctx.lineTo(sx, arrowY);
+    ctx.lineTo(sx + cam.len(0.16), arrowY - cam.len(0.14));
+    ctx.stroke();
+    // 落点上方虚线光柱
+    const beamH = h.falling ? 2.4 : 1.2;
+    ctx.setLineDash([cam.len(0.16), cam.len(0.12)]);
+    ctx.strokeStyle = `rgba(${rgb},0.3)`;
+    ctx.lineWidth = Math.max(1, cam.len(0.035));
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - cam.len(0.35));
+    ctx.lineTo(sx, sy - cam.len(beamH));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 武器名（带深色描边，任何背景都可读）
+    ctx.globalCompositeOperation = 'source-over';
+    const fs = Math.max(11, cam.len(0.34));
+    ctx.font = `bold ${fs}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = Math.max(2, fs * 0.18);
+    ctx.strokeStyle = 'rgba(12,16,26,0.85)';
+    ctx.strokeText(h.name, sx, sy - cam.len(beamH) - cam.len(0.08));
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
+    ctx.fillText(h.name, sx, sy - cam.len(beamH) - cam.len(0.08));
+    ctx.restore();
+  }
+}
 
 // ---------- 挂载 ----------
 export function attachEffects(bus: EventBus, renderer: CanvasRenderer): void {
@@ -641,7 +706,9 @@ export function attachEffects(bus: EventBus, renderer: CanvasRenderer): void {
     }
     flashFrames.clear();
 
-    // 6. 粒子与全屏效果
+    // 6. 天空武器落点提示
+    drawDropHints(ctx, cam, game);
+    // 7. 粒子与全屏效果
     drawParticles(ctx, cam);
     if (blastFlash > 0) {
       ctx.fillStyle = `rgba(255,240,200,${0.22 * (blastFlash / 0.12)})`;

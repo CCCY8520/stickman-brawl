@@ -5,7 +5,7 @@ import type { EventBus, GameEvents } from '../core/events';
 import type { Rng } from '../core/rng';
 import type { MapDef, WeaponDef } from '../data/types';
 import type { PlayerInput } from '../core/input/types';
-import { G_ALL, G_PROJECTILE, G_WEAPON, G_WORLD, fighterBit, groups } from '../physics/groups';
+import { G_ALL, G_PROJECTILE, G_WEAPON, G_WORLD, QUERY_WORLD_ONLY, fighterBit, groups } from '../physics/groups';
 import { Weapon } from './weapons/Weapon';
 
 export const WEAPON_TUNING = {
@@ -26,6 +26,8 @@ export const WEAPON_TUNING = {
   rocketArm: 0.08, // s before a rocket can hit its owner's own body (never) / walls
   tracerTtl: 0.07,
   blastTtl: 0.35,
+  /** 首件空投提前预告秒数：给双方从出生点跑到落点的时间 */
+  firstDropTelegraph: 1.2,
 };
 const W = WEAPON_TUNING;
 
@@ -48,6 +50,16 @@ export interface Projectile {
 export interface Blast {
   x: number; y: number; r: number; ttl: number;
 }
+/** 天空掉落的落点提示：预告阶段先画落点，武器落下后继续标到落地为止。 */
+export interface DropHint {
+  x: number; y: number; // 落点（世界坐标）
+  name: string; // 武器名（中文，直接画给玩家看）
+  t: number; // 已存在时长（模拟秒；暂停时不增长，动画也随之冻结）
+  ttl: number; // 剩余显示时长（秒）
+  falling: boolean; // false = 还没掉下来（预告），true = 武器正在下落
+  first: boolean; // 是否首件空投
+  weapon?: Weapon; // 已生成的武器，用于落地后收起提示
+}
 
 /**
  * M2: weapons fall from the sky, get picked up (auto on touch or interact key), fired, thrown,
@@ -58,11 +70,17 @@ export class WeaponSystem {
   readonly projectiles: Projectile[] = [];
   readonly tracers: Tracer[] = [];
   readonly blasts: Blast[] = [];
+  /** 落点提示（渲染层只读；首件空投会提前预告） */
+  readonly dropHints: DropHint[] = [];
   private spawnT = 0;
   private map: MapDef | null = null;
   private pendingHits: GameEvents['hit'][] = [];
   private unsub: () => void;
   private fighters: Fighter[] = [];
+  /** 本回合首件空投尚未落下 */
+  private firstDropPending = false;
+  /** 预告阶段就抽好的首件空投（保证提示上的武器名与实际掉落一致） */
+  private pendingFirst: { def: WeaponDef; x: number; y: number; top: number } | null = null;
 
   constructor(
     private phys: PhysicsWorld,
@@ -80,6 +98,9 @@ export class WeaponSystem {
   resetRound(map: MapDef): void {
     this.map = map;
     this.spawnT = map.weaponSpawns?.firstDrop ?? 4;
+    this.firstDropPending = !!map.weaponSpawns && this.defs.length > 0;
+    this.pendingFirst = null;
+    this.dropHints.length = 0;
   }
 
   /** Spawn a weapon by id at a position (debug, tests, map-placed weapons). */
@@ -99,6 +120,7 @@ export class WeaponSystem {
   update(dt: number, fighters: Fighter[], inputs: PlayerInput[]): void {
     this.fighters = fighters;
     this.updateSpawner(dt);
+    this.updateDropHints(dt);
     this.processHits();
 
     for (const f of fighters) {
@@ -136,8 +158,42 @@ export class WeaponSystem {
   private updateSpawner(dt: number): void {
     const ws = this.map?.weaponSpawns;
     if (!ws || this.defs.length === 0) return;
+
+    // 首件空投：先预告落点（双方出生点连线的中点），再从落点正上方落下。
+    if (this.firstDropPending && !this.pendingFirst && this.spawnT <= W.firstDropTelegraph) {
+      this.pendingFirst = this.planFirstDrop(ws);
+      if (this.pendingFirst) {
+        this.dropHints.push({
+          x: this.pendingFirst.x, y: this.pendingFirst.y, name: this.pendingFirst.def.name,
+          t: 0, ttl: W.firstDropTelegraph + 2.4, falling: false, first: true,
+        });
+      } else {
+        this.firstDropPending = false; // 没有可用落点就退回普通随机掉落
+      }
+    }
+
     this.spawnT -= dt;
     if (this.spawnT > 0) return;
+
+    if (this.firstDropPending) {
+      this.firstDropPending = false;
+      const planned = this.pendingFirst;
+      this.pendingFirst = null;
+      this.spawnT = this.rng.range(ws.interval[0], ws.interval[1]);
+      if (!planned) return;
+      const w = this.spawn(planned.def.id, planned.x, planned.top, 0); // 垂直下落，落点与提示对齐
+      if (!w) return;
+      w.body.setAngvel(0, true);
+      const hint = this.dropHints.find((h) => h.first && !h.falling);
+      if (hint) {
+        hint.falling = true;
+        hint.weapon = w;
+        hint.t = 0; // 下落阶段重新计时：落地判定要等真正开始下坠后再生效
+        hint.ttl = 2.6;
+      }
+      return;
+    }
+
     this.spawnT = this.rng.range(ws.interval[0], ws.interval[1]);
     const loose = this.weapons.filter((w) => w.holder < 0).length;
     if (loose >= W.maxLoose) return;
@@ -148,6 +204,47 @@ export class WeaponSystem {
     const t = this.rng.next();
     const w = this.spawn(def.id, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, this.rng.range(-0.5, 0.5));
     w?.body.setAngvel(this.rng.range(-3, 3), true);
+  }
+
+  /**
+   * 首件空投的固定落点：两名主出生点连线的中点，向地图下方投射找到第一块地面。
+   * 基础擂台上正好是中央高台，双方路程相同，可走侧台普通跳或平地二段跳上去。
+   */
+  private planFirstDrop(ws: NonNullable<MapDef['weaponSpawns']>): { def: WeaponDef; x: number; y: number; top: number } | null {
+    const pool = ws.pool ? this.defs.filter((d) => ws.pool!.includes(d.id)) : this.defs;
+    if (pool.length === 0) return null;
+    const def = this.rng.weighted(pool);
+    const [[x0, y0], [x1, y1]] = ws.area;
+    const spawns = this.map?.spawns ?? [];
+    const ax = spawns[0]?.[0];
+    const bx = spawns[1]?.[0];
+    const mid = ax !== undefined && bx !== undefined ? (ax + bx) / 2 : (x0 + x1) / 2;
+    const x = Math.min(Math.max(mid, Math.min(x0, x1)), Math.max(x0, x1));
+    const top = Math.max(y1, y0);
+    const y = this.findLanding(x, top);
+    return { def, x, y, top: Math.max(top, y + 1) };
+  }
+
+  /** 从 (x, fromY) 向下找第一块静态地面，返回其顶面高度。 */
+  private findLanding(x: number, fromY: number): number {
+    const map = this.map;
+    if (!map) return fromY;
+    const start = fromY + 0.05;
+    const range = start - (map.killY - 1);
+    if (range <= 0) return fromY;
+    const hit = this.phys.world.castRay(new RAPIER.Ray({ x, y: start }, { x: 0, y: -1 }), range, true, undefined, QUERY_WORLD_ONLY);
+    return hit ? start - hit.timeOfImpact : Math.max(map.killY + 1, 0);
+  }
+
+  private updateDropHints(dt: number): void {
+    for (const h of this.dropHints) {
+      h.t += dt;
+      h.ttl -= dt;
+      const w = h.weapon;
+      if (w && (w.removed || w.holder >= 0)) h.ttl = Math.min(h.ttl, 0.15); // 已被捡起 / 消失，快速淡出
+      else if (w && h.t > 0.6 && w.speed < 0.6) h.ttl = Math.min(h.ttl, 0.15); // 已落地
+    }
+    prune(this.dropHints, (h) => h.ttl > 0);
   }
 
   // ---------------------------------------------------------------- pickup / drop / throw
