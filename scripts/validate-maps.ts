@@ -222,9 +222,21 @@ function validateWeaponSpawns(map: MapDef): void {
     );
   }
 
-  const [a, b] = ws.interval ?? [];
-  check(isNum(a) && isNum(b) && a > 0 && b >= a, map, 'weaponSpawns.interval 必须是正数且 first ≤ second');
-  if (ws.firstDrop !== undefined) check(isNum(ws.firstDrop) && ws.firstDrop >= 0, map, 'weaponSpawns.firstDrop 不能为负');
+  if (ws.interval !== undefined) {
+    const r = ws.interval;
+    check(validPoint(r) && r[0] > 0 && r[1] >= r[0], map, 'weaponSpawns.interval 必须是有序的正数区间');
+  }
+  if (ws.firstDrop !== undefined) {
+    const r = ws.firstDrop;
+    check(isNum(r) ? r >= 0 : validPoint(r) && r[0] >= 0 && r[1] >= r[0], map, 'weaponSpawns.firstDrop 必须是非负秒数或有序的非负区间');
+  }
+  for (const key of ['maxLoose', 'maxPerRound'] as const) {
+    const cap = ws[key];
+    if (cap !== undefined) check(Number.isInteger(cap) && cap >= 0, map, 'weaponSpawns.' + key + ' 必须是非负整数');
+  }
+  if (ws.armedIntervalScale !== undefined) {
+    check(isNum(ws.armedIntervalScale) && ws.armedIntervalScale >= 1, map, 'weaponSpawns.armedIntervalScale 必须至少为 1');
+  }
   if (ws.pool !== undefined) {
     check(Array.isArray(ws.pool) && ws.pool.length > 0 && ws.pool.every((id) => typeof id === 'string' && id.length > 0), map, 'weaponSpawns.pool 必须是非空字符串数组');
   }

@@ -34,8 +34,11 @@ export interface MapDef {
   dynamic?: (StaticBlock & { density?: number })[];
   hazards?: HazardDef[];
   weaponSpawns?: {
-    interval: [number, number]; // seconds, random in range
-    firstDrop?: number; // seconds after round start
+    interval?: [number, number];
+    firstDrop?: number | [number, number]; // 旧地图可指定固定秒数
+    maxLoose?: number;
+    maxPerRound?: number;
+    armedIntervalScale?: number; // 部分存活玩家持有武器时的间隔倍率
     pool?: string[]; // weapon ids; default = all
     area: [[number, number], [number, number]]; // [minX,y] .. [maxX,y] drop line/area
   };

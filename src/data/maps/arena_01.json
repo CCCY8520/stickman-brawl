@@ -11,5 +11,5 @@
     { "pos": [22.5, 3.075], "size": [3.4, 1.15], "color": "#455a72" },
     { "pos": [16, 4.8], "size": [4.8, 0.4], "color": "#667d98" }
   ],
-  "weaponSpawns": { "interval": [5, 9], "firstDrop": 4, "area": [[6, 17], [26, 17]] }
+  "weaponSpawns": { "firstDrop": [3, 5], "interval": [10, 16], "maxLoose": 2, "maxPerRound": 5, "armedIntervalScale": 1.5, "area": [[6, 17], [26, 17]] }
 }

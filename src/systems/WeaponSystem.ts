@@ -7,9 +7,9 @@ import type { MapDef, WeaponDef } from '../data/types';
 import type { PlayerInput } from '../core/input/types';
 import { G_ALL, G_PROJECTILE, G_WEAPON, G_WORLD, fighterBit, groups } from '../physics/groups';
 import { Weapon } from './weapons/Weapon';
+import { Spawner } from './weapons/Spawner';
 
 export const WEAPON_TUNING = {
-  maxLoose: 4,
   autoPickupRange: 0.75,
   interactPickupRange: 1.4,
   throwSpeed: 15,
@@ -58,7 +58,7 @@ export class WeaponSystem {
   readonly projectiles: Projectile[] = [];
   readonly tracers: Tracer[] = [];
   readonly blasts: Blast[] = [];
-  private spawnT = 0;
+  private spawner: Spawner;
   private map: MapDef | null = null;
   private pendingHits: GameEvents['hit'][] = [];
   private unsub: () => void;
@@ -70,6 +70,7 @@ export class WeaponSystem {
     private rng: Rng,
     private defs: WeaponDef[],
   ) {
+    this.spawner = new Spawner(rng, defs, this.spawn.bind(this));
     this.unsub = bus.on('hit', (e) => this.pendingHits.push(e));
   }
 
@@ -79,7 +80,7 @@ export class WeaponSystem {
 
   resetRound(map: MapDef): void {
     this.map = map;
-    this.spawnT = map.weaponSpawns?.firstDrop ?? 4;
+    this.spawner.reset(map.weaponSpawns);
   }
 
   /** Spawn a weapon by id at a position (debug, tests, map-placed weapons). */
@@ -98,7 +99,7 @@ export class WeaponSystem {
 
   update(dt: number, fighters: Fighter[], inputs: PlayerInput[]): void {
     this.fighters = fighters;
-    this.updateSpawner(dt);
+    this.spawner.update(dt, fighters, this.weapons);
     this.processHits();
 
     for (const f of fighters) {
@@ -130,24 +131,6 @@ export class WeaponSystem {
     prune(this.blasts, (b) => b.ttl > 0);
     prune(this.weapons, (w) => !w.removed);
     prune(this.projectiles, (p) => !p.dead);
-  }
-
-  // ---------------------------------------------------------------- spawning
-  private updateSpawner(dt: number): void {
-    const ws = this.map?.weaponSpawns;
-    if (!ws || this.defs.length === 0) return;
-    this.spawnT -= dt;
-    if (this.spawnT > 0) return;
-    this.spawnT = this.rng.range(ws.interval[0], ws.interval[1]);
-    const loose = this.weapons.filter((w) => w.holder < 0).length;
-    if (loose >= W.maxLoose) return;
-    const pool = ws.pool ? this.defs.filter((d) => ws.pool!.includes(d.id)) : this.defs;
-    if (pool.length === 0) return;
-    const def = this.rng.weighted(pool);
-    const [[x0, y0], [x1, y1]] = ws.area;
-    const t = this.rng.next();
-    const w = this.spawn(def.id, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, this.rng.range(-0.5, 0.5));
-    w?.body.setAngvel(this.rng.range(-3, 3), true);
   }
 
   // ---------------------------------------------------------------- pickup / drop / throw
