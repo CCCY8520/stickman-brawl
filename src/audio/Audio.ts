@@ -541,6 +541,9 @@ export function attachAudio(bus: EventBus): () => void {
   sub('pickup', () => {
     emitSound('pickup', () => sfxPickup());
   });
+  sub('itemPickup', () => {
+    emitSound('pickup', () => sfxPickup());
+  });
 
   sub('throw', () => {
     emitSound('throw', () => sfxThrow());

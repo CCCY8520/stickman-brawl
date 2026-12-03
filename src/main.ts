@@ -5,7 +5,7 @@ import { KeyboardState } from './core/input/KeyboardState';
 import { KeyboardSource } from './core/input/KeyboardSource';
 import { loadBindings } from './core/input/bindings';
 import { CanvasRenderer } from './render/CanvasRenderer';
-import { MAPS, WEAPONS } from './data/registry';
+import { ITEMS, MAPS, WEAPONS } from './data/registry';
 import { attachAudio, getVolume, setVolume, toggleMute } from './audio/Audio';
 import { attachEffects } from './fx/Effects';
 import { mountUI } from './ui/mountUI';
@@ -23,7 +23,7 @@ async function boot() {
   const keyboards = [new KeyboardSource(kb, bindings[0]), new KeyboardSource(kb, bindings[1])];
   let inputs: InputSource[] = [...keyboards];
 
-  const game = new Game({ maps: MAPS, weapons: WEAPONS, inputs, seed: Date.now() & 0xffff });
+  const game = new Game({ maps: MAPS, weapons: WEAPONS, items: ITEMS, inputs, seed: Date.now() & 0xffff });
   const renderer = new CanvasRenderer(canvas);
   attachAudio(game.bus);
   attachEffects(game.bus, renderer);

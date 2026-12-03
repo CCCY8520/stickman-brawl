@@ -229,6 +229,19 @@ export class BotSource implements InputSource {
       else this.goal = { x: pos.x, y: pos.y };
     }
 
+    // 附近有道具且比敌人近：顺手去吃
+    if (!this.goal || !weapon) {
+      for (const it of g.items?.items ?? []) {
+        if (it.removed) continue;
+        const ip = it.body.translation();
+        const d = Math.sqrt(dist2(ip, pos));
+        if (d < 8 && d < tdist * 0.9 && this.rng.next() < this.cfg.pickup) {
+          this.goal = { x: ip.x, y: ip.y };
+          break;
+        }
+      }
+    }
+
     // 格挡：敌人举枪对着我，或贴脸
     const enemyWeapon = g.weapons.held(target);
     const toMe = { x: pos.x - tp.x, y: pos.y - tp.y };

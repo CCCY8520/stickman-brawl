@@ -23,6 +23,27 @@ export interface Part {
 
 type JointName = 'neck' | 'hipL' | 'kneeL' | 'hipR' | 'kneeR' | 'shoulderL' | 'elbowL' | 'shoulderR' | 'elbowR';
 
+/** 道具带来的乘数（T11） */
+export interface FighterMods {
+  moveScale: number;
+  jumpScale: number;
+  gravityScale: number;
+  punchDamageScale: number;
+  punchKnockbackScale: number;
+  punchRangeScale: number;
+  damageTaken: number;
+  knockbackTaken: number;
+  extraAirJumps: number;
+}
+
+export function defaultMods(): FighterMods {
+  return {
+    moveScale: 1, jumpScale: 1, gravityScale: 1,
+    punchDamageScale: 1, punchKnockbackScale: 1, punchRangeScale: 1,
+    damageTaken: 1, knockbackTaken: 1, extraAirJumps: 0,
+  };
+}
+
 export const PLAYER_COLORS = ['#ff5a5a', '#4fa8ff', '#5ee07a', '#ffd23f'];
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -68,6 +89,8 @@ export class Fighter {
     this.aim = { x: this.facing, y: 0 };
   }
 
+  /** T11 道具效果乘数（ItemSystem 每步重算；默认值 = 无效果） */
+  mods: FighterMods = defaultMods();
   /** 队伍（默认每人一队）；队友之间不互相伤害 */
   team = 0;
   /** 显示颜色覆盖（组队模式按队伍配色） */
@@ -78,6 +101,11 @@ export class Fighter {
   get color(): string {
     return this.colorOverride ?? PLAYER_COLORS[this.index % PLAYER_COLORS.length];
   }
+  /** 设置全身刚体的重力倍率（低重力道具） */
+  setGravityScale(k: number): void {
+    for (const p of this.parts.values()) if (p.body.gravityScale() !== k) p.body.setGravityScale(k, true);
+  }
+
   /** 正在出拳（AI 读取，用来决定格挡） */
   get punching(): boolean {
     return this.punchT >= 0;
@@ -187,7 +215,7 @@ export class Fighter {
     if (g) {
       this.grounded = true;
       this.sinceGrounded = 0;
-      this.airJumpsLeft = T.airJumps;
+      this.airJumpsLeft = T.airJumps + this.mods.extraAirJumps;
     } else {
       this.sinceGrounded += dt;
       this.grounded = this.sinceGrounded < T.coyote;
@@ -217,7 +245,7 @@ export class Fighter {
   private move(dt: number, mx: number, jumpPressed: boolean): void {
     const torso = this.torso;
     const v = torso.linvel();
-    const target = mx * T.moveSpeed;
+    const target = mx * T.moveSpeed * this.mods.moveScale;
     const accel = this.grounded ? T.groundAccel : T.airAccel;
     if (mx !== 0 || this.grounded) {
       const dv = clamp(target - v.x, -accel * dt, accel * dt);
@@ -230,7 +258,7 @@ export class Fighter {
       this.sinceGrounded = T.coyote;
       this.forEachBody((b) => {
         const lv = b.linvel();
-        b.setLinvel({ x: lv.x, y: T.jumpSpeed * (air ? 0.85 : 1) }, true);
+        b.setLinvel({ x: lv.x, y: T.jumpSpeed * this.mods.jumpScale * (air ? 0.85 : 1) }, true);
       });
       const pos = this.position;
       this.bus.emit('jump', { player: this.index, x: pos.x, y: pos.y, air });
@@ -314,7 +342,7 @@ export class Fighter {
     const [a0, a1] = T.punchActive;
     if (this.punchT >= a0 && this.punchT <= a1) {
       const fist = this.fistPos();
-      const shape = new RAPIER.Ball(0.16);
+      const shape = new RAPIER.Ball(0.16 * this.mods.punchRangeScale);
       // NOTE: never mutate bodies inside a Rapier query callback (wasm aliasing error). Collect first.
       const found: { owner: number; part: PartName }[] = [];
       this.phys.world.intersectionsWithShape(fist, 0, shape, (c) => {
@@ -328,8 +356,8 @@ export class Fighter {
         const victim = others.find((o) => o.index === owner);
         if (!victim?.alive) continue;
         this.punchHit.add(owner);
-        const kb = T.punchKnockback;
-        victim.takeHit(this.index, T.punchDamage, { x: this.aim.x * kb, y: this.aim.y * kb + 1.5 }, fist, part);
+        const kb = T.punchKnockback * this.mods.punchKnockbackScale;
+        victim.takeHit(this.index, T.punchDamage * this.mods.punchDamageScale, { x: this.aim.x * kb, y: this.aim.y * kb + 1.5 }, fist, part);
         this.torso.applyImpulse({ x: -this.aim.x * T.punchSelfPush, y: 0 }, true);
       }
       // self propel a little in punch direction (Stick Fight movement tech)
@@ -356,8 +384,8 @@ export class Fighter {
     // blocking works if attacker is in front
     const fromFront = Math.sign(at.x - this.position.x) === this.facing;
     const blocked = this.blocking && fromFront && source !== 'explosion' && source !== 'hazard';
-    const dmgScale = (blocked ? T.blockDamageScale : 1) * (part === 'head' ? 2 : 1);
-    const kbScale = blocked ? T.blockKnockbackScale : 1;
+    const dmgScale = (blocked ? T.blockDamageScale : 1) * (part === 'head' ? 2 : 1) * (source === 'hazard' ? 1 : this.mods.damageTaken);
+    const kbScale = (blocked ? T.blockKnockbackScale : 1) * this.mods.knockbackTaken;
     const dmg = Math.round(damage * dmgScale);
     this.hp -= dmg;
     const body = this.parts.get(part)?.body ?? this.torso;

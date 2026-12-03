@@ -18,6 +18,9 @@ export interface GameEvents {
   death: { player: number; x: number; y: number; cause: 'damage' | 'fall' | 'hazard' };
   fire: { player: number; weapon: string; x: number; y: number };
   pickup: { player: number; weapon: string };
+  itemPickup: { player: number; item: string; x: number; y: number };
+  itemExpire: { player: number; item: string };
+  itemSpawn: { item: string; x: number; y: number };
   throw: { player: number; weapon: string };
   explosion: { x: number; y: number; radius: number };
   weaponSpawn: { weapon: string; x: number; y: number };
