@@ -4,6 +4,7 @@ import { EventBus } from './core/events';
 import { Rng } from './core/rng';
 import { RoundSystem } from './systems/RoundSystem';
 import { WeaponSystem } from './systems/WeaponSystem';
+import { HazardSystem } from './systems/HazardSystem';
 import type { InputSource, PlayerInput } from './core/input/types';
 import { emptyInput } from './core/input/types';
 import type { MapDef, WeaponDef } from './data/types';
@@ -44,6 +45,7 @@ export class Game {
   map!: MapDef;
   fighters: Fighter[] = [];
   weapons!: WeaponSystem;
+  hazards!: HazardSystem;
   private mapIndex = 0;
   private lastInputs: PlayerInput[] = [];
   time = 0;
@@ -102,6 +104,9 @@ export class Game {
     this.weapons?.destroy();
     this.weapons = new WeaponSystem(this.phys, this.bus, this.rng, mergeWeaponDefs(this.opts.weapons));
     this.weapons.resetRound(this.map);
+    this.hazards?.destroy();
+    this.hazards = new HazardSystem(this.phys, this.bus, this.weapons);
+    this.hazards.reset(this.map);
     this.bus.emit('roundStart', { round: this.rounds.round });
   }
 
@@ -116,6 +121,7 @@ export class Game {
       f.update(dt, fighting ? inputs[f.index] : emptyInput(), this.fighters);
     }
     if (fighting) this.weapons.update(dt, this.fighters, inputs);
+    this.hazards.update(dt, this.fighters);
     this.phys.step();
 
     // out of bounds

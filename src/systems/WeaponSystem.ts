@@ -85,6 +85,8 @@ export class WeaponSystem {
   /** 落点提示（渲染层只读；首件空投会提前预告） */
   readonly dropHints: DropHint[] = [];
   private spawner: Spawner;
+  /** 子弹 / 射线打到非火柴人的碰撞体时回调（HazardSystem 用来点燃油桶） */
+  onWorldHit: ((c: Collider, x: number, y: number) => void) | null = null;
   private map: MapDef | null = null;
   private pendingHits: GameEvents['hit'][] = [];
   private unsub: () => void;
@@ -500,6 +502,7 @@ export class WeaponSystem {
         continue;
       }
       // 打到墙或箱子
+      this.onWorldHit?.(hit.collider, end.x, end.y);
       if (!isLaser || bounces <= 0) return;
       bounces--;
       d = reflect(d, hit.normal);
@@ -678,6 +681,7 @@ export class WeaponSystem {
         return;
       }
       // 墙：能反弹就反弹（蛇形弹不反弹）
+      this.onWorldHit?.(hit.collider, p.x, p.y);
       if (p.bounces > 0 && p.kind === 'bullet') {
         p.bounces--;
         const v = reflect({ x: p.vx, y: p.vy }, hit.normal);

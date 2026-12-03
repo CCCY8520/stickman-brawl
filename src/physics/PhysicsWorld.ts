@@ -57,5 +57,24 @@ export class PhysicsWorld {
       );
       this.tag(c, { kind: 'world' });
     }
+    // 可推动的箱子：动态刚体，算作地形（子弹会打到，人能站上去）
+    this.crates.length = 0;
+    for (const d of map.dynamic ?? []) {
+      const body = this.world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic().setTranslation(d.pos[0], d.pos[1]).setRotation(d.angle ?? 0),
+      );
+      const c = this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(d.size[0] / 2, d.size[1] / 2)
+          .setDensity(d.density ?? 1)
+          .setFriction(d.friction ?? 0.8)
+          .setCollisionGroups(WORLD_GROUPS),
+        body,
+      );
+      this.tag(c, { kind: 'world' });
+      this.crates.push({ body, w: d.size[0], h: d.size[1], color: d.color ?? '#7a5a36' });
+    }
   }
+
+  /** 动态箱子（渲染读位置和角度） */
+  readonly crates: { body: Body; w: number; h: number; color: string }[] = [];
 }
