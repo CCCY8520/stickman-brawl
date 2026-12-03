@@ -378,7 +378,8 @@ function spawnExplosion(x: number, y: number, radius: number): void {
 /** 回合结束：胜者周围星星与金色光环。 */
 function spawnRoundStars(winner: number | null, game: Game): void {
   if (winner === null) return;
-  const f = fighterAt(game, winner);
+  // 组队模式下 winner 是队伍号：取该队一名存活队员
+  const f = game.fighters.find((x) => x.alive && x.team === winner) ?? fighterAt(game, winner);
   const cx = f?.position.x ?? game.map.size[0] / 2;
   const cy = f?.position.y ?? game.map.size[1] / 2;
   for (let i = 0; i < 20; i++) {

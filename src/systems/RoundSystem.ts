@@ -1,4 +1,7 @@
-/** Round flow: countdown -> fight -> (≤1 alive) -> end delay -> next round. First to `winScore` wins. */
+/**
+ * Round flow: countdown -> fight -> (≤1 side alive) -> end delay -> next round. First to `winScore` wins.
+ * 「方」(side) 是计分单位：个人赛每人一方，组队赛每队一方。
+ */
 export type RoundPhase = 'countdown' | 'fight' | 'roundOver' | 'matchOver';
 
 export class RoundSystem {
@@ -9,6 +12,7 @@ export class RoundSystem {
   lastWinner: number | null = null;
 
   constructor(
+    /** 计分方数量（个人赛 = 人数，组队赛 = 队伍数） */
     public playerCount: number,
     public winScore = 5,
     public countdown = 1.5,
@@ -19,7 +23,7 @@ export class RoundSystem {
   }
 
   /** returns an action the Game should perform */
-  update(dt: number, aliveCount: number, lastAlive: number | null): 'none' | 'start' | 'end' | 'reset' | 'match' {
+  update(dt: number, aliveCount: number, lastAlive: number | null /* 最后存活的一方 */): 'none' | 'start' | 'end' | 'reset' | 'match' {
     this.timer -= dt;
     switch (this.phase) {
       case 'countdown':

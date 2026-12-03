@@ -1,6 +1,8 @@
 import type { Game } from '../game';
 import type { KeyBinding } from '../core/input/types';
 import { loadBindings } from '../core/input/bindings';
+import type { BotLevel } from '../ai/BotSource';
+import { BOT_LEVELS } from '../ai/BotSource';
 import { PLAYER_COLORS } from '../entities/stickman/Fighter';
 import { attackKeys, controlRows } from './keyLabels';
 import './styles.css';
@@ -24,7 +26,11 @@ export interface UIOptions {
    * 未接入时只能 2 人对战。
    */
   setPlayers?: (gamepads: number[]) => void;
+  /** 人机对战：1v1 = P1 对 1 个电脑；2v2 = P1 + 电脑队友 对 2 个电脑。未接入时标题菜单不显示人机入口。 */
+  startPve?: (mode: PveMode, level: BotLevel) => void;
 }
+
+export type PveMode = '1v1' | '2v2';
 
 export interface UIController {
   readonly screen: UIScreen;
@@ -85,6 +91,8 @@ class UIRoot implements UIController {
   /** 上一帧各手柄 A / Start 是否按下（只认按下沿） */
   private padPrev = new Map<number, { a: boolean; start: boolean }>();
   private pendingWinScore = 5;
+  private botLevel: BotLevel = 'normal';
+  private levelRow!: HTMLElement;
   private volume: number;
 
 
@@ -201,16 +209,39 @@ class UIRoot implements UIController {
     const subtitle = el('p', 'sb-subtitle', 'STICKMAN BRAWL · 本地双人物理格斗');
     this.controlsRow = el('div', 'sb-controls');
 
-    const actions = el('div', 'sb-actions');
-    this.titleStartBtn = el('button', 'sb-btn sb-btn-primary', '开始游戏');
+    const actions = el('div', 'sb-actions sb-modes');
+    this.titleStartBtn = el('button', 'sb-btn sb-btn-primary', '双人对战 1v1');
     this.titleStartBtn.type = 'button';
     this.titleStartBtn.dataset.act = 'start';
     actions.append(this.titleStartBtn);
+    if (this.opts.startPve) {
+      for (const [mode, label] of [['1v1', '人机对战 1v1'], ['2v2', '人机组队 2v2']] as const) {
+        const b = el('button', 'sb-btn', label);
+        b.type = 'button';
+        b.dataset.act = 'pve';
+        b.dataset.mode = mode;
+        actions.append(b);
+      }
+    }
+
+    // 电脑难度
+    this.levelRow = el('div', 'sb-levels');
+    if (this.opts.startPve) {
+      this.levelRow.append(el('span', 'sb-levels-label', '电脑难度'));
+      for (const lv of Object.keys(BOT_LEVELS) as BotLevel[]) {
+        const chip = el('button', 'sb-chip', BOT_LEVELS[lv].name);
+        chip.type = 'button';
+        chip.dataset.act = 'level';
+        chip.dataset.level = lv;
+        chip.classList.toggle('is-active', lv === this.botLevel);
+        this.levelRow.append(chip);
+      }
+    }
 
     const hint = el('p', 'sb-hint sb-hint-center');
-    hint.innerHTML = '按 <kbd class="sb-kbd">Enter</kbd> 开始，或点击按钮';
+    hint.innerHTML = '<kbd class="sb-kbd">Enter</kbd> 双人对战 · 人机模式由 P1 操作，2v2 有一个电脑队友';
 
-    panel.append(this.titleKicker, logo, subtitle, this.controlsRow, actions, hint);
+    panel.append(this.titleKicker, logo, subtitle, this.controlsRow, actions, this.levelRow, hint);
     screen.append(panel);
     this.container.append(screen);
   }
@@ -327,12 +358,12 @@ class UIRoot implements UIController {
 
     const cards: HTMLElement[] = [];
     for (let i = 0; i < this.game.playerCount; i++) {
-      const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
+      const color = this.game.colorOf(i) ?? PLAYER_COLORS[i % PLAYER_COLORS.length];
       const card = el('div', 'sb-hud-card');
       card.style.setProperty('--pc', color);
 
       const head = el('div', 'sb-hud-head');
-      head.append(el('span', 'sb-dot'), el('span', 'sb-hud-name', `P${i + 1}`));
+      head.append(el('span', 'sb-dot'), el('span', 'sb-hud-name', this.game.playerNames[i] ?? `P${i + 1}`));
       const hpText = el('span', 'sb-hud-hp', '100');
       const score = el('span', 'sb-hud-score', `0/${this.game.rounds.winScore}`);
       head.append(hpText, score);
@@ -364,6 +395,7 @@ class UIRoot implements UIController {
     }
 
     this.hudGoal = el('div', 'sb-hud-goal', `先到 ${this.game.rounds.winScore} 分`);
+    top.classList.toggle('is-wide', cards.length > 2);
     const half = Math.ceil(cards.length / 2);
     top.append(...cards.slice(0, half), this.hudGoal, ...cards.slice(half));
 
@@ -395,6 +427,7 @@ class UIRoot implements UIController {
 
   private showTitle(): void {
     this.game.paused = true;
+    this.opts.setPlayers?.([]); // 回到默认的双人键盘配置（标题页的键位卡按 2 人显示）
     this.bindings = loadBindings();
     this.joined.fill(false);
     this.padOf.fill(null);
@@ -424,8 +457,8 @@ class UIRoot implements UIController {
   private showResults(winner: number, scores: number[]): void {
     this.setScreen('results');
     this.game.paused = false;
-    const color = PLAYER_COLORS[winner % PLAYER_COLORS.length];
-    this.resultsTitle.textContent = `P${winner + 1} 获胜！`;
+    const color = this.sideColor(winner);
+    this.resultsTitle.textContent = `${this.game.sideNames[winner] ?? `P${winner + 1}`} 获胜！`;
     this.resultsTitle.style.color = color;
     const opponents = scores.filter((_, index) => index !== winner);
     this.resultsKicker.textContent = `最终比分 ${[scores[winner], ...opponents].join(' : ')} · 先到 ${this.game.rounds.winScore} 分`;
@@ -433,13 +466,25 @@ class UIRoot implements UIController {
     scores.forEach((score, index) => {
       const isWinner = index === winner;
       const row = el('div', isWinner ? 'sb-result-row is-winner' : 'sb-result-row');
-      row.style.setProperty('--pc', PLAYER_COLORS[index % PLAYER_COLORS.length]);
-      row.append(el('span', 'sb-dot'), el('span', 'sb-result-name', `P${index + 1}`));
+      row.style.setProperty('--pc', this.sideColor(index));
+      row.append(el('span', 'sb-dot'), el('span', 'sb-result-name', this.game.sideNames[index] ?? `P${index + 1}`));
       if (isWinner) row.append(el('span', 'sb-result-tag', '胜'));
       row.append(el('span', 'sb-result-score', `${score} 分`));
       this.resultsScores.append(row);
     });
     this.againBtn.focus({ preventScroll: true });
+  }
+
+  private pname(i: number): string {
+    return this.game.playerNames[i] ?? `P${i + 1}`;
+  }
+
+  /** 一方的代表色：该方第一名玩家的颜色 */
+  private sideColor(side: number): string {
+    for (let i = 0; i < this.game.playerCount; i++) {
+      if (this.game.sideOf(i) === side) return this.game.colorOf(i) ?? PLAYER_COLORS[i % PLAYER_COLORS.length];
+    }
+    return PLAYER_COLORS[side % PLAYER_COLORS.length];
   }
 
   private openPause(): void {
@@ -471,6 +516,17 @@ class UIRoot implements UIController {
     if (this.screenState !== 'join' || !this.allJoined()) return;
     const pads = this.padOf.filter((p): p is number => p !== null);
     this.opts.setPlayers?.(pads);
+    this.beginMatch();
+  }
+
+  /** 人机对战：跳过加入界面直接开局。 */
+  private startPve(mode: PveMode): void {
+    if (this.screenState !== 'title' || !this.opts.startPve) return;
+    this.opts.startPve(mode, this.botLevel);
+    this.beginMatch();
+  }
+
+  private beginMatch(): void {
     this.game.rounds.winScore = this.pendingWinScore;
     this.game.paused = false;
     this.game.restartMatch();
@@ -513,7 +569,7 @@ class UIRoot implements UIController {
   // ---------------------------------------------------------------- 页面内容
 
   private renderTitleControls(): void {
-    this.titleKicker.textContent = `本地 ${this.game.playerCount} 人对战 · 先到 ${this.pendingWinScore} 分`;
+    this.titleKicker.textContent = `本地对战 · 先到 ${this.pendingWinScore} 分`;
     this.controlsRow.replaceChildren();
     for (let i = 0; i < this.game.playerCount; i++) {
       const card = el('div', 'sb-player-card');
@@ -671,7 +727,7 @@ class UIRoot implements UIController {
       }
       const hpText = String(Math.ceil(hp));
       if (card.hpText.textContent !== hpText) card.hpText.textContent = hpText;
-      const score = `${rounds.scores[index] ?? 0}/${rounds.winScore}`;
+      const score = `${rounds.scores[this.game.sideOf(index)] ?? 0}/${rounds.winScore}`;
       if (card.score.textContent !== score) card.score.textContent = score;
 
       // 手持武器：中文名 + 剩余弹药；空手时明确写「空手」。用缓存比对，避免每帧写 DOM。
@@ -727,14 +783,15 @@ class UIRoot implements UIController {
           this.fallen.size >= 2
             ? '双双出界 · 本回合平局'
             : this.fallen.size === 1
-              ? `P${[...this.fallen][0] + 1} 出界 · 本回合平局`
+              ? `${this.pname([...this.fallen][0])} 出界 · 本回合平局`
               : '本回合平局';
       } else {
-        const loserFell = [...this.fallen].find((i) => i !== winner);
+        const loserFell = [...this.fallen].find((i) => this.game.sideOf(i) !== winner);
+        const side = this.game.sideNames[winner] ?? `P${winner + 1}`;
         main =
           loserFell !== undefined
-            ? `P${loserFell + 1} 出界 · P${winner + 1} 拿下本回合`
-            : `P${winner + 1} 赢下本回合`;
+            ? `${this.pname(loserFell)} 出界 · ${side} 拿下本回合`
+            : `${side} 赢下本回合`;
       }
       key = `over:${rounds.round}:${winner}:${[...this.fallen].join(',')}`;
     }
@@ -867,6 +924,15 @@ class UIRoot implements UIController {
     switch (node.dataset.act) {
       case 'start':
         this.showJoin();
+        break;
+      case 'pve':
+        this.startPve(node.dataset.mode as PveMode);
+        break;
+      case 'level':
+        this.botLevel = node.dataset.level as BotLevel;
+        for (const chip of this.levelRow.querySelectorAll<HTMLElement>('[data-act="level"]')) {
+          chip.classList.toggle('is-active', chip.dataset.level === this.botLevel);
+        }
         break;
       case 'join':
         this.joinSlot(Number(node.dataset.player));

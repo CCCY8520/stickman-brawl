@@ -15,6 +15,24 @@ export interface GameOptions {
   inputs: InputSource[]; // one per player (2..4)
   seed?: number;
   winScore?: number;
+  /** 每名玩家所属队伍（默认每人一队）。队伍号从 0 连续编号。 */
+  teams?: number[];
+  /** 每名玩家用地图的第几个出生点（默认 0,1,2,3） */
+  spawnOrder?: number[];
+  /** 每名玩家的颜色覆盖 */
+  colors?: (string | null)[];
+}
+
+/** 开局配置（标题菜单选模式后调用 Game.configure） */
+export interface MatchSetup {
+  inputs: InputSource[];
+  teams?: number[];
+  spawnOrder?: number[];
+  colors?: (string | null)[];
+  /** 每一方的显示名（结算、横幅用），默认 P1、P2… */
+  sideNames?: string[];
+  /** 每名玩家的显示名（HUD 用），默认 P1、P2… */
+  playerNames?: string[];
 }
 
 /** Pure simulation: no DOM, no rendering. Runs headless in scripts/sim.ts too. */
@@ -31,11 +49,35 @@ export class Game {
   time = 0;
   /** set by UI (pause menu, title screen). Simulation does not advance while true. */
   paused = false;
+  /** 每一方的显示名 */
+  sideNames: string[] = [];
+  /** 每名玩家的显示名 */
+  playerNames: string[] = [];
+  /** 玩家颜色（考虑组队配色） */
+  colorOf(i: number): string | null {
+    return this.opts.colors?.[i] ?? null;
+  }
 
   constructor(private opts: GameOptions) {
     this.rng = new Rng(opts.seed ?? 12345);
-    this.rounds = new RoundSystem(opts.inputs.length, opts.winScore ?? 5);
+    this.rounds = new RoundSystem(this.sideCount, opts.winScore ?? 5);
+    this.sideNames = Array.from({ length: this.sideCount }, (_, i) => `P${i + 1}`);
+    this.playerNames = opts.inputs.map((_, i) => `P${i + 1}`);
     this.loadRound();
+  }
+
+  /** 玩家 i 属于哪一方（个人赛就是 i） */
+  sideOf(i: number): number {
+    return this.opts.teams?.[i] ?? i;
+  }
+
+  get sideCount(): number {
+    const t = this.opts.teams;
+    return t ? Math.max(...t) + 1 : this.opts.inputs.length;
+  }
+
+  get teamMode(): boolean {
+    return !!this.opts.teams;
   }
 
   get playerCount(): number {
@@ -50,7 +92,12 @@ export class Game {
     this.phys.buildMap(this.map);
     this.fighters = [];
     for (let i = 0; i < this.playerCount; i++) {
-      this.fighters.push(new Fighter(i, this.phys, this.bus, this.map.spawns[i % this.map.spawns.length]));
+      const si = this.opts.spawnOrder?.[i] ?? i;
+      const f = new Fighter(i, this.phys, this.bus, this.map.spawns[si % this.map.spawns.length]);
+      f.team = this.sideOf(i);
+      f.colorOverride = this.opts.colors?.[i] ?? null;
+      if (this.opts.teams) f.isAlly = (a) => a !== i && this.sideOf(a) === f.team;
+      this.fighters.push(f);
     }
     this.weapons?.destroy();
     this.weapons = new WeaponSystem(this.phys, this.bus, this.rng, mergeWeaponDefs(this.opts.weapons));
@@ -80,7 +127,8 @@ export class Game {
     }
 
     const alive = this.fighters.filter((f) => f.alive);
-    const action = this.rounds.update(dt, alive.length, alive[0]?.index ?? null);
+    const sides = new Set(alive.map((f) => f.team));
+    const action = this.rounds.update(dt, sides.size, alive[0]?.team ?? null);
     if (action === 'end') this.bus.emit('roundEnd', { winner: this.rounds.lastWinner, scores: [...this.rounds.scores] });
     if (action === 'reset') {
       this.mapIndex++;
@@ -91,10 +139,19 @@ export class Game {
 
   /** 开局前换一组玩家（2–4 人）；下一次 restartMatch 按新人数生成火柴人。 */
   setInputs(inputs: InputSource[]): void {
-    if (inputs.length === this.opts.inputs.length && inputs.every((s, i) => s === this.opts.inputs[i])) return;
-    this.opts.inputs = inputs;
+    this.configure({ inputs });
+  }
+
+  /** 开局前换模式：玩家、队伍、出生点、配色。之后调用 restartMatch 生效。 */
+  configure(setup: MatchSetup): void {
+    this.opts.inputs = setup.inputs;
+    this.opts.teams = setup.teams;
+    this.opts.spawnOrder = setup.spawnOrder;
+    this.opts.colors = setup.colors;
     const old = this.rounds;
-    this.rounds = new RoundSystem(inputs.length, old.winScore, old.countdown, old.endDelay);
+    this.rounds = new RoundSystem(this.sideCount, old.winScore, old.countdown, old.endDelay);
+    this.sideNames = setup.sideNames ?? Array.from({ length: this.sideCount }, (_, i) => `P${i + 1}`);
+    this.playerNames = setup.playerNames ?? setup.inputs.map((_, i) => `P${i + 1}`);
   }
 
   restartMatch(): void {
