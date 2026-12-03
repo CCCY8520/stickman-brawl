@@ -1,0 +1,23 @@
+{
+  "id": "spike_yard",
+  "name": "尖刺花园",
+  "size": [32, 18],
+  "killY": -4,
+  "killX": [-6, 38],
+  "spawns": [[7.5, 4.2], [24.5, 4.2], [11.9, 5], [20.1, 5]],
+  "static": [
+    { "pos": [16, 1.5], "size": [32, 1], "color": "#2b3528" },
+    { "pos": [7.76, 3.95], "size": [3.52, 0.5], "color": "#33402f" },
+    { "pos": [11.88, 4.75], "size": [3.52, 0.5], "color": "#42513a" },
+    { "pos": [16, 5.55], "size": [3.52, 0.5], "color": "#5a6f4a" },
+    { "pos": [20.12, 4.75], "size": [3.52, 0.5], "color": "#42513a" },
+    { "pos": [24.24, 3.95], "size": [3.52, 0.5], "color": "#33402f" }
+  ],
+  "hazards": [
+    { "type": "spikes", "pos": [10, 2.3], "size": [2, 0.6], "damage": 999 },
+    { "type": "spikes", "pos": [22, 2.3], "size": [2, 0.6], "damage": 999 },
+    { "type": "barrel", "pos": [16, 6.25], "radius": 0.45, "damage": 60 }
+  ],
+  "weaponSpawns": { "interval": [4, 8], "firstDrop": 3, "area": [[12, 16.5], [20, 17]] },
+  "background": "#151f18"
+}
