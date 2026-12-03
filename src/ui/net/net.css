@@ -133,3 +133,31 @@
 .sb-net-toast.is-on {
   opacity: 1;
 }
+
+.sb-net-opt {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+  color: #cfd6e4;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.sb-net-opt input {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #ffcf5c;
+}
+
+.sb-net-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sb-net-diag .sb-net-steps {
+  margin-top: 6px;
+  font-size: 14px;
+}

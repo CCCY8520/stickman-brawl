@@ -6,7 +6,7 @@ import type { Game } from '../game';
 import { LockstepGuest, LockstepHost } from './Lockstep';
 import type { Bundle, NetEvent, NetMsg } from './protocol';
 import { NetInputSource, PROTOCOL } from './protocol';
-import { PeerLink, acceptInvite, createInvite } from './Peer';
+import { PeerLink, acceptInvite, createInvite, describeCandidates } from './Peer';
 import { DT } from '../core/loop';
 
 export const MAX_NET_PLAYERS = 4;
@@ -59,6 +59,8 @@ export class NetSession {
   private hostLink: PeerLink | null = null;
   private slotOf = new Map<PeerLink, number>();
   private sources: NetInputSource[] = [];
+  /** 本机连接码里的地址候选统计 */
+  localInfo: { lan: number; mdns: number; stun: number } | null = null;
   /** 上一次推进模拟的时间（渲染插值用） */
   lastStepAt = 0;
 
@@ -81,7 +83,9 @@ export class NetSession {
     const inv = await createInvite();
     const pending: Pending = inv;
     this.pending = pending;
+    this.localInfo = describeCandidates(inv.local);
     const link = inv.link;
+    link.onState = () => this.deps.onChange();
     link.onMessage = (msg) => this.hostOnMessage(link, msg);
     link.onClose = () => this.hostOnClose(link);
     this.deps.onChange();
@@ -195,8 +199,10 @@ export class NetSession {
   /** 用邀请码加入，返回要发回给房主的回复码 */
   static async join(deps: NetDeps, inviteCode: string): Promise<{ session: NetSession; reply: string }> {
     const s = new NetSession('guest', deps);
-    const { link, code } = await acceptInvite(inviteCode);
+    const { link, code, local } = await acceptInvite(inviteCode);
     s.hostLink = link;
+    s.localInfo = describeCandidates(local);
+    link.onState = () => deps.onChange();
     link.onOpen = () => link.send({ t: 'hello', ver: buildId(), proto: PROTOCOL });
     link.onMessage = (msg) => s.guestOnMessage(msg);
     link.onClose = () => {
@@ -238,6 +244,12 @@ export class NetSession {
       default:
         this.guest?.receive(msg);
     }
+  }
+
+  /** 正在建立的那条连接的进度（房主：当前邀请；客人：到房主） */
+  linkProgress(): 'idle' | 'checking' | 'connected' | 'failed' {
+    const link = this.role === 'host' ? this.pending?.link : this.hostLink;
+    return link ? link.progress : 'idle';
   }
 
   // ---------------------------------------------------------------- 对局

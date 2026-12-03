@@ -4,6 +4,7 @@
  */
 import type { NetSession } from '../../net/NetSession';
 import { MAX_NET_PLAYERS } from '../../net/NetSession';
+import { releaseLocalAddresses, revealLocalAddresses } from '../../net/Peer';
 import { PLAYER_COLORS } from '../../entities/stickman/Fighter';
 import './net.css';
 
@@ -64,6 +65,9 @@ export class NetLobby {
   private busy = false;
   private toastTimer = 0;
   private statusTimer = 0;
+  private lastProgress = '';
+  /** 用真实局域网 IP（需要麦克风权限） */
+  private realIp = localStorage.getItem('sb-net-realip') === '1';
 
   constructor(
     parent: HTMLElement,
@@ -122,6 +126,8 @@ export class NetLobby {
 
   private setView(v: View): void {
     this.view = v;
+    // 离开大厅（开局 / 关闭 / 回首页）就不再需要麦克风权限
+    if (v === 'closed' || v === 'menu') releaseLocalAddresses();
     this.screen.classList.toggle('is-active', v !== 'closed');
     this.render();
   }
@@ -141,6 +147,12 @@ export class NetLobby {
 
   private updateStatus(): void {
     const s = this.session;
+    // 连接进度（含超时）变化时重画大厅
+    const progress = s && s.state === 'lobby' ? s.linkProgress() : '';
+    if (progress !== this.lastProgress) {
+      this.lastProgress = progress;
+      this.refresh();
+    }
     const text = s?.state === 'game' ? s.waiting() : null;
     this.statusBar.textContent = text ?? '';
     this.statusBar.classList.toggle('is-on', !!text);
@@ -170,6 +182,15 @@ export class NetLobby {
     ])
       steps.append(el('li', undefined, t));
     const keys = el('p', 'sb-hint', '每人在自己电脑上操作：WASD + J/K/L 或 方向键 + 小键盘 1/2/3，也可以用手柄。');
+    const opt = el('label', 'sb-net-opt');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = this.realIp;
+    box.onchange = () => {
+      this.realIp = box.checked;
+      localStorage.setItem('sb-net-realip', box.checked ? '1' : '0');
+    };
+    opt.append(box, el('span', undefined, '使用真实局域网地址（连不上时勾选；浏览器会请求麦克风权限，只为拿到本机 IP，连上后立即关闭，不会录音）'));
     const actions = el('div', 'sb-actions');
     const hostBtn = button('创建房间', 'sb-btn sb-btn-primary');
     const joinBtn = button('加入房间');
@@ -186,7 +207,7 @@ export class NetLobby {
     };
     backBtn.onclick = () => this.back();
     actions.append(hostBtn, joinBtn, backBtn);
-    this.panel.append(steps, keys, actions);
+    this.panel.append(steps, keys, opt, actions);
     hostBtn.focus({ preventScroll: true });
   }
 
@@ -246,6 +267,36 @@ export class NetLobby {
     return box;
   }
 
+  /** 连接进度与排查提示 */
+  private progressBox(s: NetSession): HTMLElement | null {
+    const p = s.linkProgress();
+    const info = s.localInfo;
+    const box = el('div', 'sb-net-diag');
+    if (info) {
+      const parts = [];
+      if (info.lan) parts.push(`局域网 IP ${info.lan} 个`);
+      if (info.mdns) parts.push(`匿名地址 ${info.mdns} 个`);
+      if (info.stun) parts.push(`公网映射 ${info.stun} 个`);
+      box.append(el('p', 'sb-hint', `本机可用地址：${parts.join('、') || '无'}`));
+    }
+    if (p === 'checking') box.append(el('p', 'sb-net-wait', '正在打通连接…（最多 15 秒）'));
+    if (p === 'failed') {
+      const err = el('div', 'sb-net-error');
+      err.append(el('strong', undefined, '连不上对方。可以这样试：'));
+      const ol = el('ol', 'sb-net-steps');
+      for (const t of [
+        '双方都回到上一页，勾选「使用真实局域网地址」并允许麦克风，然后重新邀请（最常见的原因）',
+        '确认两台电脑连的是同一个 Wi-Fi，且路由器没开「AP 隔离 / 访客网络」',
+        'Windows 弹出防火墙提示时选择允许；网络类型设为「专用网络」',
+        '双方都用 Chrome 或 Edge，并刷新到同一版本',
+      ])
+        ol.append(el('li', undefined, t));
+      err.append(ol);
+      box.append(err);
+    }
+    return box.childElementCount ? box : null;
+  }
+
   private renderHost(): void {
     const s = this.session;
     if (!s) return;
@@ -261,15 +312,25 @@ export class NetLobby {
     }
     this.panel.append(this.slots(names));
 
-    if (s.pending && this.code) {
+    if (s.pending && s.linkProgress() !== 'idle') {
+      // 已填入回复码：显示连接进度
+      const diag = this.progressBox(s);
+      if (diag) this.panel.append(diag);
+      const retry = button(s.linkProgress() === 'failed' ? '重新邀请' : '取消', 'sb-btn sb-btn-ghost');
+      retry.onclick = () => {
+        this.code = '';
+        s.cancelInvite();
+      };
+      this.panel.append(retry);
+    } else if (s.pending && this.code) {
       this.panel.append(
         this.codeBox('① 把邀请码发给朋友', this.code),
         this.inputBox('② 粘贴朋友发回的回复码', 'SB1a.……', '连接', async (text) => {
           await s.acceptReply(text);
-          this.code = '';
-          this.toast('正在连接…');
         }),
       );
+      const diag = this.progressBox(s);
+      if (diag) this.panel.append(diag);
       const cancel = button('取消这次邀请', 'sb-btn sb-btn-ghost');
       cancel.onclick = () => {
         this.code = '';
@@ -284,6 +345,7 @@ export class NetLobby {
         this.error = '';
         this.render();
         try {
+          if (this.realIp) await revealLocalAddresses();
           this.code = await s.invite();
         } catch (e) {
           this.error = e instanceof Error ? e.message : String(e);
@@ -327,6 +389,7 @@ export class NetLobby {
     if (!s) {
       this.panel.append(
         this.inputBox('① 粘贴房主的邀请码', 'SB1o.……', '生成回复码', async (text) => {
+          if (this.realIp) await revealLocalAddresses();
           const { session, reply } = await this.deps.join(text);
           this.session = session;
           this.code = reply;
@@ -334,7 +397,9 @@ export class NetLobby {
       );
     } else if (!s.connected) {
       this.panel.append(this.codeBox('② 把回复码发回给房主，等房主粘贴后自动连上', this.code));
-      this.panel.append(el('p', 'sb-net-wait', '等待房主连接…'));
+      const diag = this.progressBox(s);
+      if (diag) this.panel.append(diag);
+      else this.panel.append(el('p', 'sb-net-wait', '等待房主连接…'));
     } else {
       this.panel.append(el('p', 'sb-net-ok', `已连上房主 · 房间 ${s.players} 人 · 先到 ${s.winScore} 分`));
       this.panel.append(el('p', 'sb-net-wait', '等待房主开始…'));

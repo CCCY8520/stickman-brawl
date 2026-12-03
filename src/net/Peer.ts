@@ -16,6 +16,10 @@ export class PeerLink implements Link {
   onClose: (() => void) | null = null;
   /** 两条通道都打开后触发 */
   onOpen: (() => void) | null = null;
+  /** 连接状态变化（界面显示用） */
+  onState: (() => void) | null = null;
+  /** 开始尝试连接的时间（拿到对方的码之后） */
+  startedAt = 0;
   private ctl: RTCDataChannel;
   private fast: RTCDataChannel;
   private closed = false;
@@ -37,9 +41,22 @@ export class PeerLink implements Link {
       };
       ch.onclose = () => this.handleClose();
     }
+    pc.oniceconnectionstatechange = () => this.onState?.();
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.handleClose();
+      this.onState?.();
+      if (pc.connectionState === 'closed') this.handleClose();
     };
+  }
+
+  /** 连接进度：idle（还没拿到对方的码）/ checking / connected / failed */
+  get progress(): 'idle' | 'checking' | 'connected' | 'failed' {
+    if (this.open) return 'connected';
+    const st = this.pc.connectionState;
+    if (st === 'failed' || this.pc.iceConnectionState === 'failed') return 'failed';
+    if (!this.startedAt) return 'idle';
+    // 超过 15 秒还没连上基本就是连不通了
+    if (performance.now() - this.startedAt > 15000) return 'failed';
+    return 'checking';
   }
 
   get open(): boolean {
@@ -80,9 +97,54 @@ export class PeerLink implements Link {
   }
 }
 
+/**
+ * STUN 只用来多拿一个「公网映射地址」候选：同一路由器下的两台电脑有时靠它（NAT 回环）也能连上。
+ * 选了国内能访问的几个，连不上也不影响局域网地址。
+ */
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.miwifi.com:3478', 'stun:stun.chat.bilibili.com:3478'] },
+  { urls: 'stun:stun.l.google.com:19302' },
+];
+
 function newPeer(): RTCPeerConnection {
-  // 局域网直连不需要 STUN/TURN
-  return new RTCPeerConnection({ iceServers: [] });
+  return new RTCPeerConnection({ iceServers: ICE_SERVERS });
+}
+
+/**
+ * Chrome / Edge 默认把本机局域网 IP 藏成 xxx.local 匿名名，两台真实电脑之间常常解析不了。
+ * 页面持有麦克风权限时浏览器会直接给出真实局域网 IP。连接建立前一直保持（不录音、不发送），
+ * 开局或离开大厅时 releaseLocalAddresses() 关掉。
+ */
+let held: MediaStream | null = null;
+
+export async function revealLocalAddresses(): Promise<boolean> {
+  if (held) return true;
+  try {
+    held = await navigator.mediaDevices.getUserMedia({ audio: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function releaseLocalAddresses(): void {
+  for (const t of held?.getTracks() ?? []) t.stop();
+  held = null;
+}
+
+/** 连接码里的地址候选统计（帮助判断为什么连不上） */
+export function describeCandidates(sdp: string): { lan: number; mdns: number; stun: number } {
+  const r = { lan: 0, mdns: 0, stun: 0 };
+  for (const line of sdp.split(/\r?\n/)) {
+    const m = /^a=candidate:\S+ \d+ udp \d+ (\S+) \d+ typ (\w+)/i.exec(line);
+    if (!m) continue;
+    if (m[2] === 'srflx') r.stun++;
+    else if (m[2] === 'host') {
+      if (m[1].endsWith('.local')) r.mdns++;
+      else r.lan++;
+    }
+  }
+  return r;
 }
 
 function waitGathering(pc: RTCPeerConnection): Promise<void> {
@@ -102,25 +164,30 @@ function waitGathering(pc: RTCPeerConnection): Promise<void> {
 }
 
 /** 房主：生成一张邀请。finish(回复码) 后连接建立。 */
-export async function createInvite(): Promise<{ link: PeerLink; code: string; finish(answer: string): Promise<void> }> {
+export async function createInvite(): Promise<{ link: PeerLink; code: string; local: string; finish(answer: string): Promise<void> }> {
   const pc = newPeer();
   const link = new PeerLink(pc);
   await pc.setLocalDescription(await pc.createOffer());
   await waitGathering(pc);
-  const code = await encodeCode('o', pc.localDescription!.sdp);
+  const local = pc.localDescription!.sdp;
+  const code = await encodeCode('o', local);
   return {
     link,
     code,
+    local,
     finish: async (answer: string) => {
       const { kind, sdp } = await decodeCode(answer);
       if (kind !== 'a') throw new Error('这不是回复码（看起来是邀请码）');
+      if (pc.signalingState !== 'have-local-offer') throw new Error('这张邀请已经用过了，请重新邀请');
       await pc.setRemoteDescription({ type: 'answer', sdp });
+      link.startedAt = performance.now();
+      link.onState?.();
     },
   };
 }
 
 /** 客人：用邀请码生成回复码，房主填入后自动连上。 */
-export async function acceptInvite(invite: string): Promise<{ link: PeerLink; code: string }> {
+export async function acceptInvite(invite: string): Promise<{ link: PeerLink; code: string; local: string }> {
   const { kind, sdp } = await decodeCode(invite);
   if (kind !== 'o') throw new Error('这不是邀请码（看起来是回复码）');
   const pc = newPeer();
@@ -128,8 +195,9 @@ export async function acceptInvite(invite: string): Promise<{ link: PeerLink; co
   await pc.setRemoteDescription({ type: 'offer', sdp });
   await pc.setLocalDescription(await pc.createAnswer());
   await waitGathering(pc);
-  const code = await encodeCode('a', pc.localDescription!.sdp);
-  return { link, code };
+  const local = pc.localDescription!.sdp;
+  const code = await encodeCode('a', local);
+  return { link, code, local };
 }
 
 // ---------------------------------------------------------------- 连接码编解码
