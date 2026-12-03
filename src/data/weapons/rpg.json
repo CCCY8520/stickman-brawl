@@ -3,9 +3,20 @@
   "name": "火箭筒",
   "kind": "gun",
   "weight": 3,
-  "body": { "shape": "box", "w": 1.32, "h": 0.22, "density": 4 },
-  "grip": [-0.32, -0.14],
-  "muzzle": [0.69, 0.04],
+  "body": {
+    "shape": "box",
+    "w": 1.32,
+    "h": 0.22,
+    "density": 4
+  },
+  "grip": [
+    -0.32,
+    -0.14
+  ],
+  "muzzle": [
+    0.69,
+    0.04
+  ],
   "ammo": 3,
   "fire": {
     "mode": "semi",
@@ -15,8 +26,19 @@
     "range": 30,
     "damage": 25,
     "knockback": 6,
-    "explosion": { "radius": 3.5, "damage": 75, "impulse": 16 }
+    "explosion": {
+      "radius": 3.5,
+      "damage": 75,
+      "impulse": 16
+    },
+    "tracer": {
+      "color": "#cfcfcf",
+      "width": 0.12
+    }
   },
-  "recoil": { "impulse": 1.5, "torque": 0.25 },
+  "recoil": {
+    "impulse": 1.5,
+    "torque": 0.25
+  },
   "color": "#7a8f6a"
 }

@@ -3,9 +3,20 @@
   "name": "AK-47",
   "kind": "gun",
   "weight": 16,
-  "body": { "shape": "box", "w": 0.92, "h": 0.16, "density": 3.5 },
-  "grip": [-0.3, -0.12],
-  "muzzle": [0.48, 0.02],
+  "body": {
+    "shape": "box",
+    "w": 0.92,
+    "h": 0.16,
+    "density": 3.5
+  },
+  "grip": [
+    -0.3,
+    -0.12
+  ],
+  "muzzle": [
+    0.48,
+    0.02
+  ],
   "ammo": 30,
   "fire": {
     "mode": "auto",
@@ -13,8 +24,17 @@
     "projectile": "hitscan",
     "range": 22,
     "damage": 23,
-    "knockback": 5
+    "knockback": 5,
+    "spreadDeg": 3,
+    "tracer": {
+      "color": "#ff9f43",
+      "width": 0.05,
+      "ttl": 0.07
+    }
   },
-  "recoil": { "impulse": 0.45, "torque": 0.08 },
+  "recoil": {
+    "impulse": 0.45,
+    "torque": 0.08
+  },
   "color": "#b07a4a"
 }

@@ -68,6 +68,15 @@ export interface WeaponDef {
     damage: number;
     knockback: number; // impulse on victim
     explosion?: { radius: number; damage: number; impulse: number };
+    // ---- 弹道与外观（T9，均可选）----
+    tracer?: { color?: string; width?: number; ttl?: number }; // 曳光颜色、粗细（米）、停留秒数
+    gravity?: number; // 实体子弹下坠加速度 m/s²
+    bounces?: number; // 碰墙反弹次数（子弹、激光）
+    pierce?: number; // 穿透人数（子弹、激光）
+    waveAmp?: number; // 蛇形弹横向振幅（米）
+    waveFreq?: number; // 蛇形弹摆动频率（Hz）
+    spinUp?: number; // 加特林预热到满速的秒数
+    rangeJitter?: number; // 每颗弹丸射程随机 ±比例（霰弹）
   };
   recoil?: { impulse: number; torque?: number }; // on weapon/holder
   melee?: { damage: number; knockback: number; lunge?: number; reflectsBullets?: boolean };

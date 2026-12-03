@@ -3,9 +3,20 @@
   "name": "狙击枪",
   "kind": "gun",
   "weight": 5,
-  "body": { "shape": "box", "w": 1.3, "h": 0.16, "density": 3 },
-  "grip": [-0.42, -0.12],
-  "muzzle": [0.66, 0.02],
+  "body": {
+    "shape": "box",
+    "w": 1.3,
+    "h": 0.16,
+    "density": 3
+  },
+  "grip": [
+    -0.42,
+    -0.12
+  ],
+  "muzzle": [
+    0.66,
+    0.02
+  ],
   "ammo": 5,
   "fire": {
     "mode": "semi",
@@ -13,8 +24,17 @@
     "projectile": "hitscan",
     "range": 28,
     "damage": 75,
-    "knockback": 9
+    "knockback": 9,
+    "pierce": 1,
+    "tracer": {
+      "color": "#ffffff",
+      "width": 0.12,
+      "ttl": 0.45
+    }
   },
-  "recoil": { "impulse": 1.3, "torque": 0.3 },
+  "recoil": {
+    "impulse": 1.3,
+    "torque": 0.3
+  },
   "color": "#7fa6c9"
 }

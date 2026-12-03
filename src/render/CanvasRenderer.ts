@@ -100,21 +100,62 @@ export class CanvasRenderer {
       }
     }
     ctx.lineCap = 'round';
+    // 曳光 / 光束：按剩余时间淡出并变细；外圈加一层半透明光晕
     for (const t of ws.tracers) {
+      const k = Math.max(0, Math.min(1, t.ttl / t.ttl0));
       ctx.strokeStyle = t.color;
-      ctx.globalAlpha = Math.min(1, t.ttl / 0.07);
-      ctx.lineWidth = cam.len(0.05);
       ctx.beginPath();
       ctx.moveTo(cam.x(t.x1), cam.y(t.y1));
       ctx.lineTo(cam.x(t.x2), cam.y(t.y2));
+      ctx.globalAlpha = 0.25 * k;
+      ctx.lineWidth = cam.len(t.width * 2.6 * (0.4 + 0.6 * k));
+      ctx.stroke();
+      ctx.globalAlpha = Math.min(1, 0.3 + k);
+      ctx.lineWidth = cam.len(t.width * (0.3 + 0.7 * k));
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
     for (const p of ws.projectiles) {
-      ctx.fillStyle = p.kind === 'grenade' ? '#5c7c3a' : p.kind === 'rocket' ? '#e0e0e0' : '#ffe08a';
+      if (p.kind === 'grenade') {
+        ctx.fillStyle = '#5c7c3a';
+        ctx.beginPath();
+        ctx.arc(cam.x(p.x), cam.y(p.y), cam.len(0.13), 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      // 拖尾：从旧到新逐渐变亮变粗
+      const tr = p.trail;
+      const n = tr.length / 2;
+      ctx.strokeStyle = p.color;
+      for (let i = 1; i < n; i++) {
+        const k = i / (n - 1 || 1);
+        ctx.globalAlpha = p.kind === 'snake' ? 0.25 + 0.6 * k : 0.15 + 0.5 * k;
+        ctx.lineWidth = cam.len(p.width * (0.4 + 0.6 * k));
+        ctx.beginPath();
+        ctx.moveTo(cam.x(tr[i * 2 - 2]), cam.y(tr[i * 2 - 1]));
+        ctx.lineTo(cam.x(tr[i * 2]), cam.y(tr[i * 2 + 1]));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      // 弹头：沿速度方向的短线段（火箭画粗一些、带尾焰）
+      const sp = Math.hypot(p.vx, p.vy) || 1;
+      const len = p.kind === 'rocket' ? 0.35 : 0.22;
+      const hx = (p.vx / sp) * len;
+      const hy = (p.vy / sp) * len;
+      if (p.kind === 'rocket') {
+        ctx.strokeStyle = '#ff9a3c';
+        ctx.lineWidth = cam.len(0.1);
+        ctx.beginPath();
+        ctx.moveTo(cam.x(p.x - hx * 0.5), cam.y(p.y - hy * 0.5));
+        ctx.lineTo(cam.x(p.x - hx * 1.4), cam.y(p.y - hy * 1.4));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = p.kind === 'rocket' ? '#e0e0e0' : '#fffbe8';
+      ctx.lineWidth = cam.len(p.width);
       ctx.beginPath();
-      ctx.arc(cam.x(p.x), cam.y(p.y), cam.len(p.kind === 'bullet' ? 0.06 : 0.13), 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(cam.x(p.x - hx * 0.5), cam.y(p.y - hy * 0.5));
+      ctx.lineTo(cam.x(p.x + hx * 0.5), cam.y(p.y + hy * 0.5));
+      ctx.stroke();
     }
     for (const b of ws.blasts) {
       const k = b.ttl / 0.35;

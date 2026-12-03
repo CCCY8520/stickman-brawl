@@ -7,7 +7,9 @@ import type { MapDef, WeaponDef } from '../data/types';
 import type { PlayerInput } from '../core/input/types';
 import { G_ALL, G_PROJECTILE, G_WEAPON, G_WORLD, QUERY_WORLD_ONLY, fighterBit, groups } from '../physics/groups';
 import { Weapon } from './weapons/Weapon';
+type Collider = InstanceType<typeof RAPIER.Collider>;
 import { Spawner } from './weapons/Spawner';
+import { reflect, segmentHit, snakeOffset, spunCooldown, tracerStyle, type V2 } from './weapons/projectiles';
 
 export const WEAPON_TUNING = {
   autoPickupRange: 0.75,
@@ -36,16 +38,26 @@ const ALL_FIGHTERS = fighterBit(0) | fighterBit(1) | fighterBit(2) | fighterBit(
 const hitGroups = (owner: number) => groups(G_ALL, G_WORLD | (ALL_FIGHTERS & ~(owner >= 0 ? fighterBit(owner) : 0)));
 
 export interface Tracer {
-  x1: number; y1: number; x2: number; y2: number; ttl: number; color: string;
+  x1: number; y1: number; x2: number; y2: number;
+  ttl: number; ttl0: number; // 剩余 / 初始停留时间（渲染按比例淡出变细）
+  color: string; width: number;
 }
 export interface Projectile {
-  kind: 'rocket' | 'grenade' | 'bullet';
+  kind: 'rocket' | 'grenade' | 'bullet' | 'snake';
   def: WeaponDef;
   owner: number;
   x: number; y: number; vx: number; vy: number;
   t: number;
   body?: InstanceType<typeof RAPIER.RigidBody>; // grenades are real bodies
   dead: boolean;
+  // ---- T9 弹道 ----
+  dist: number; maxDist: number; // 已飞行 / 最大距离
+  bounces: number; pierce: number;
+  hitSet: Set<number>; // 已穿透过的玩家，避免重复命中
+  gravity: number;
+  base?: { x: number; y: number }; // 蛇形弹的基准线位置
+  trail: number[]; // 最近几个位置 [x0,y0,x1,y1,...]，渲染拖尾
+  color: string; width: number;
 }
 export interface Blast {
   x: number; y: number; r: number; ttl: number;
@@ -340,14 +352,19 @@ export class WeaponSystem {
     const fire = def.fire;
     if (!fire) return;
     let trigger = false;
-    if (fire.mode === 'auto') trigger = input.held.has('attack');
+    if (fire.spinUp) {
+      // 加特林：按住先预热，松开慢慢停转
+      const holding = input.held.has('attack');
+      w.spin = holding ? Math.min(1, w.spin + dt / fire.spinUp) : Math.max(0, w.spin - (dt / fire.spinUp) * 1.5);
+    }
+    if (fire.mode === 'auto') trigger = input.held.has('attack') && (!fire.spinUp || w.spin > 0.2);
     else if (fire.mode === 'burst') {
       if (input.pressed.has('attack') && w.burstLeft === 0) w.burstLeft = fire.burst ?? 3;
       trigger = w.burstLeft > 0;
     } else trigger = input.pressed.has('attack');
     if (!trigger || w.cooldown > 0 || w.ammo <= 0) return;
 
-    w.cooldown = fire.cooldown;
+    w.cooldown = fire.spinUp ? spunCooldown(fire.cooldown, w.spin) : fire.cooldown;
     if (w.burstLeft > 0) w.burstLeft--;
     w.ammo--;
     if (def.kind === 'throwable') this.launchGrenade(f, w);
@@ -364,17 +381,27 @@ export class WeaponSystem {
     const spread = ((fire.spreadDeg ?? 0) * Math.PI) / 180;
     this.bus.emit('fire', { player: f.index, weapon: def.id, x: muzzle.x, y: muzzle.y });
 
+    const style = tracerStyle(def);
     for (let i = 0; i < pellets; i++) {
-      const a = angle + (pellets > 1 ? spread * (i / (pellets - 1) - 0.5) + this.rng.range(-0.03, 0.03) : this.rng.range(-spread / 2, spread / 2));
+      // 霰弹在扩散角内随机分布；单发也在扩散角内随机
+      const a = angle + this.rng.range(-spread / 2, spread / 2);
       const dir = { x: Math.cos(a), y: Math.sin(a) };
-      if (fire.projectile === 'rocket' || fire.projectile === 'bullet' || fire.projectile === 'snake') {
+      const jitter = fire.rangeJitter ?? (pellets > 1 ? 0.2 : 0);
+      const range = (fire.range ?? 30) * (1 + this.rng.range(-jitter, jitter));
+      const p = fire.projectile;
+      if (p === 'rocket' || p === 'bullet' || p === 'snake') {
         const sp = fire.speed ?? 20;
         this.projectiles.push({
-          kind: fire.projectile === 'rocket' ? 'rocket' : 'bullet', def, owner: f.index,
+          kind: p, def, owner: f.index,
           x: muzzle.x, y: muzzle.y, vx: dir.x * sp, vy: dir.y * sp, t: 0, dead: false,
+          dist: 0, maxDist: p === 'rocket' ? 80 : range,
+          bounces: fire.bounces ?? 0, pierce: fire.pierce ?? 0, hitSet: new Set(),
+          gravity: fire.gravity ?? 0,
+          base: p === 'snake' ? { x: muzzle.x, y: muzzle.y } : undefined,
+          trail: [muzzle.x, muzzle.y], color: style.color, width: style.width,
         });
       } else {
-        this.hitscan(f.index, muzzle, dir, fire.range ?? 30, fire.damage, fire.knockback, def.color ?? '#ffe08a');
+        this.beam(f.index, muzzle, dir, range, def, p === 'laser');
       }
     }
     // recoil: push the shooter + kick the forearm up
@@ -388,17 +415,100 @@ export class WeaponSystem {
     }
   }
 
-  private hitscan(owner: number, from: { x: number; y: number }, dir: { x: number; y: number }, range: number, damage: number, knockback: number, color: string): void {
-    const ray = new RAPIER.Ray(from, dir);
-    const hit = this.phys.world.castRay(ray, range, true, undefined, hitGroups(owner));
-    const toi = hit ? hit.timeOfImpact : range;
-    const end = { x: from.x + dir.x * toi, y: from.y + dir.y * toi };
-    this.tracers.push({ x1: from.x, y1: from.y, x2: end.x, y2: end.y, ttl: W.tracerTtl, color });
-    if (!hit) return;
-    const tag = this.phys.tagOf(hit.collider);
-    if (tag?.kind !== 'fighter') return;
-    const victim = this.fighters.find((x) => x.index === tag.owner);
-    victim?.takeHit(owner, damage, { x: dir.x * knockback, y: dir.y * knockback }, end, tag.part as PartName, 'bullet');
+  /** 当前正在挥砍、能反弹子弹的剑：剑身线段（世界坐标）。 */
+  private reflectingBlades(): { owner: number; a: V2; d: V2 }[] {
+    const out: { owner: number; a: V2; d: V2 }[] = [];
+    for (const w of this.weapons) {
+      if (w.removed || w.holder < 0 || w.swingT < 0 || !w.def.melee?.reflectsBullets) continue;
+      const half = w.def.body.w / 2 + 0.15; // 稍微放宽判定，手感更好
+      const a = w.toWorld(-half, 0);
+      const b = w.toWorld(half, 0);
+      out.push({ owner: w.holder, a, d: { x: b.x - a.x, y: b.y - a.y } });
+    }
+    return out;
+  }
+
+  /** 子弹 / 射线从正面打到格挡中的玩家时反弹。 */
+  private blocksBullet(victim: Fighter, at: V2): boolean {
+    return victim.blocking && Math.sign(at.x - victim.position.x) === victim.facing;
+  }
+
+  private emitDeflect(attacker: number, victim: number, at: V2, part: PartName): void {
+    this.bus.emit('hit', { attacker, victim, x: at.x, y: at.y, damage: 0, blocked: true, part, source: 'bullet' });
+  }
+
+  /**
+   * 瞬发射线（普通 hitscan 与激光）：可被剑和格挡反弹，激光还能穿透 pierce 人、碰墙镜面反射 bounces 次。
+   * 每一段都留下一条曳光。
+   */
+  private beam(owner: number, from: V2, dir: V2, range: number, def: WeaponDef, isLaser: boolean): void {
+    const fire = def.fire!;
+    const style = tracerStyle(def);
+    let pierce = fire.pierce ?? 0;
+    let bounces = fire.bounces ?? 0;
+    let left = range;
+    let pos = { ...from };
+    let d = { ...dir };
+    let shooter = owner;
+    const hitSet = new Set<number>();
+    const blades = this.reflectingBlades();
+    for (let seg = 0; seg < 8 && left > 0.01; seg++) {
+      const ray = new RAPIER.Ray(pos, d);
+      const pred = (c: Collider) => {
+        const tag = this.phys.tagOf(c);
+        return !(tag?.kind === 'fighter' && hitSet.has(tag.owner!));
+      };
+      const hit = this.phys.world.castRayAndGetNormal(ray, left, true, undefined, hitGroups(shooter), undefined, undefined, pred);
+      let toi = hit ? hit.timeOfImpact : left;
+      // 剑在射线路径上更近：反弹回去，归挥剑者所有
+      let blade: { owner: number; t: number } | null = null;
+      for (const b of blades) {
+        if (b.owner === shooter) continue;
+        const t = segmentHit(pos, { x: d.x * toi, y: d.y * toi }, b.a, b.d);
+        if (t !== null && (!blade || t < blade.t)) blade = { owner: b.owner, t };
+      }
+      if (blade) toi *= blade.t;
+      const end = { x: pos.x + d.x * toi, y: pos.y + d.y * toi };
+      this.pushTracer(pos, end, style);
+      left -= toi;
+      if (blade) {
+        this.bus.emit('melee', { player: blade.owner, weapon: 'deflect', x: end.x, y: end.y });
+        shooter = blade.owner;
+        d = { x: -d.x, y: -d.y };
+        pos = { x: end.x + d.x * 0.05, y: end.y + d.y * 0.05 };
+        hitSet.clear();
+        continue;
+      }
+      if (!hit) return;
+      const tag = this.phys.tagOf(hit.collider);
+      if (tag?.kind === 'fighter') {
+        const victim = this.fighters.find((x) => x.index === tag.owner);
+        if (!victim) return;
+        if (this.blocksBullet(victim, end)) {
+          this.emitDeflect(shooter, victim.index, end, tag.part as PartName);
+          shooter = victim.index;
+          d = { x: -d.x, y: -d.y };
+          pos = { x: end.x + d.x * 0.05, y: end.y + d.y * 0.05 };
+          hitSet.clear();
+          continue;
+        }
+        victim.takeHit(shooter, fire.damage, { x: d.x * fire.knockback, y: d.y * fire.knockback }, end, tag.part as PartName, 'bullet');
+        if (pierce <= 0) return;
+        pierce--;
+        hitSet.add(victim.index);
+        pos = end;
+        continue;
+      }
+      // 打到墙或箱子
+      if (!isLaser || bounces <= 0) return;
+      bounces--;
+      d = reflect(d, hit.normal);
+      pos = { x: end.x + hit.normal.x * 0.02, y: end.y + hit.normal.y * 0.02 };
+    }
+  }
+
+  private pushTracer(a: V2, b: V2, style: { color: string; width: number; ttl: number }): void {
+    this.tracers.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, ttl: style.ttl, ttl0: style.ttl, color: style.color, width: style.width });
   }
 
   private updateMelee(dt: number, f: Fighter, w: Weapon, input: PlayerInput): void {
@@ -475,7 +585,10 @@ export class WeaponSystem {
     );
     this.phys.tag(col, { kind: 'projectile', owner: f.index });
     const p = body.translation();
-    this.projectiles.push({ kind: 'grenade', def: w.def, owner: f.index, x: p.x, y: p.y, vx: 0, vy: 0, t: 0, body, dead: false });
+    this.projectiles.push({
+      kind: 'grenade', def: w.def, owner: f.index, x: p.x, y: p.y, vx: 0, vy: 0, t: 0, body, dead: false,
+      dist: 0, maxDist: Infinity, bounces: 0, pierce: 0, hitSet: new Set(), gravity: 0, trail: [], color: '#5c7c3a', width: 0.1,
+    });
     this.bus.emit('throw', { player: f.index, weapon: w.def.id });
   }
 
@@ -490,27 +603,108 @@ export class WeaponSystem {
         if (p.t >= W.grenadeFuse) this.detonate(p);
         continue;
       }
-      // straight-line projectile, swept with a ray each step
-      const sp = Math.hypot(p.vx, p.vy);
-      const dir = { x: p.vx / sp, y: p.vy / sp };
-      const hit = this.phys.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y }, dir), sp * dt, true, undefined, hitGroups(p.owner));
-      if (hit) {
-        p.x += dir.x * hit.timeOfImpact;
-        p.y += dir.y * hit.timeOfImpact;
-        if (p.kind === 'rocket') this.detonate(p);
-        else {
-          const tag = this.phys.tagOf(hit.collider);
-          if (tag?.kind === 'fighter') {
-            const fire = p.def.fire!;
-            this.fighters.find((x) => x.index === tag.owner)?.takeHit(p.owner, fire.damage, { x: dir.x * fire.knockback, y: dir.y * fire.knockback }, p, tag.part as PartName, 'bullet');
-          }
-          p.dead = true;
-        }
-        continue;
+      this.stepBullet(p, dt);
+    }
+  }
+
+  /** 实体子弹 / 火箭 / 蛇形弹的一步：下坠、蛇形摆动、扫掠检测、剑与格挡反弹、穿透、反弹。 */
+  private stepBullet(p: Projectile, dt: number): void {
+    const fire = p.def.fire!;
+    if (p.gravity) p.vy -= p.gravity * dt;
+    let nx: number;
+    let ny: number;
+    if (p.kind === 'snake' && p.base) {
+      p.base.x += p.vx * dt;
+      p.base.y += p.vy * dt;
+      const sp = Math.hypot(p.vx, p.vy) || 1;
+      const off = snakeOffset(p.t, fire.waveAmp ?? 0.5, fire.waveFreq ?? 3);
+      nx = p.base.x + (-p.vy / sp) * off;
+      ny = p.base.y + (p.vx / sp) * off;
+    } else {
+      nx = p.x + p.vx * dt;
+      ny = p.y + p.vy * dt;
+    }
+    const mx = nx - p.x;
+    const my = ny - p.y;
+    const len = Math.hypot(mx, my);
+    if (len < 1e-6) return;
+    const dir = { x: mx / len, y: my / len };
+    const pred = (c: Collider) => {
+      const tag = this.phys.tagOf(c);
+      return !(tag?.kind === 'fighter' && p.hitSet.has(tag.owner!));
+    };
+    const hit = this.phys.world.castRayAndGetNormal(new RAPIER.Ray({ x: p.x, y: p.y }, dir), len, true, undefined, hitGroups(p.owner), undefined, undefined, pred);
+    let toi = hit ? hit.timeOfImpact : len;
+
+    // 剑反弹（火箭也能被剑打回去）
+    for (const b of this.reflectingBlades()) {
+      if (b.owner === p.owner) continue;
+      const t = segmentHit({ x: p.x, y: p.y }, { x: dir.x * toi, y: dir.y * toi }, b.a, b.d);
+      if (t === null) continue;
+      p.x += dir.x * toi * t;
+      p.y += dir.y * toi * t;
+      this.redirect(p, b.owner, -1);
+      this.bus.emit('melee', { player: b.owner, weapon: 'deflect', x: p.x, y: p.y });
+      return;
+    }
+
+    p.x += dir.x * toi;
+    p.y += dir.y * toi;
+    p.dist += toi;
+    p.trail.push(p.x, p.y);
+    if (p.trail.length > 16) p.trail.splice(0, 2);
+
+    if (hit) {
+      const tag = this.phys.tagOf(hit.collider);
+      if (p.kind === 'rocket') {
+        // 火箭被格挡也照样炸
+        this.detonate(p);
+        return;
       }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.t > 5 || (this.map && p.y < this.map.killY)) p.dead = true;
+      if (tag?.kind === 'fighter') {
+        const victim = this.fighters.find((x) => x.index === tag.owner);
+        if (victim && this.blocksBullet(victim, p)) {
+          this.emitDeflect(p.owner, victim.index, p, tag.part as PartName);
+          this.redirect(p, victim.index, -1);
+          return;
+        }
+        victim?.takeHit(p.owner, fire.damage, { x: dir.x * fire.knockback, y: dir.y * fire.knockback }, p, tag.part as PartName, 'bullet');
+        if (p.pierce > 0 && victim) {
+          p.pierce--;
+          p.hitSet.add(victim.index);
+          return;
+        }
+        p.dead = true;
+        return;
+      }
+      // 墙：能反弹就反弹（蛇形弹不反弹）
+      if (p.bounces > 0 && p.kind === 'bullet') {
+        p.bounces--;
+        const v = reflect({ x: p.vx, y: p.vy }, hit.normal);
+        p.vx = v.x * 0.85;
+        p.vy = v.y * 0.85;
+        p.x += hit.normal.x * 0.02;
+        p.y += hit.normal.y * 0.02;
+        p.hitSet.clear(); // 反弹后可以打到任何人，包括开枪者
+        p.owner = -1;
+        return;
+      }
+      p.dead = true;
+      return;
+    }
+    if (p.t > 6 || p.dist > p.maxDist || (this.map && p.y < this.map.killY)) p.dead = true;
+  }
+
+  /** 弹丸改变归属并调头（剑 / 格挡反弹）。 */
+  private redirect(p: Projectile, newOwner: number, scale: number): void {
+    p.owner = newOwner;
+    p.vx *= scale;
+    p.vy *= scale;
+    p.hitSet.clear();
+    if (p.base) {
+      p.base.x = p.x;
+      p.base.y = p.y;
+      p.t = 0;
     }
   }
 

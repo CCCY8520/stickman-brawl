@@ -13,6 +13,8 @@ export class Weapon {
   holder = -1;
   cooldown = 0;
   burstLeft = 0;
+  /** 加特林预热进度 0..1 */
+  spin = 0;
   /** melee swing timer, -1 = not swinging */
   swingT = -1;
   swingHit = new Set<number>();
