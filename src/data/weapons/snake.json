@@ -3,20 +3,40 @@
   "name": "蛇枪",
   "kind": "gun",
   "weight": 9,
-  "body": { "shape": "box", "w": 0.62, "h": 0.24, "density": 3.5 },
-  "grip": [-0.21, -0.14],
-  "muzzle": [0.33, 0.02],
-  "ammo": 6,
+  "body": {
+    "shape": "box",
+    "w": 0.62,
+    "h": 0.24,
+    "density": 3.5
+  },
+  "grip": [
+    -0.21,
+    -0.14
+  ],
+  "muzzle": [
+    0.33,
+    0.02
+  ],
+  "ammo": 12,
   "fire": {
     "mode": "auto",
-    "cooldown": 0.25,
+    "cooldown": 0.18,
     "spreadDeg": 3,
     "projectile": "snake",
-    "speed": 12,
-    "range": 20,
-    "damage": 5,
-    "knockback": 4
+    "speed": 10,
+    "range": 22,
+    "damage": 12,
+    "knockback": 4,
+    "waveAmp": 0.35,
+    "waveFreq": 2.5,
+    "tracer": {
+      "color": "#7be08f",
+      "width": 0.09
+    }
   },
-  "recoil": { "impulse": 0.5, "torque": 0.1 },
+  "recoil": {
+    "impulse": 0.5,
+    "torque": 0.1
+  },
   "color": "#5aa86a"
 }

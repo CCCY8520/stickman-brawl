@@ -3,19 +3,39 @@
   "name": "加特林",
   "kind": "gun",
   "weight": 6,
-  "body": { "shape": "box", "w": 0.95, "h": 0.34, "density": 7 },
-  "grip": [-0.34, -0.2],
-  "muzzle": [0.51, 0.02],
+  "body": {
+    "shape": "box",
+    "w": 0.95,
+    "h": 0.34,
+    "density": 7
+  },
+  "grip": [
+    -0.34,
+    -0.2
+  ],
+  "muzzle": [
+    0.51,
+    0.02
+  ],
   "ammo": 200,
   "fire": {
     "mode": "auto",
-    "cooldown": 0.05,
+    "cooldown": 0.045,
     "spreadDeg": 6,
     "projectile": "hitscan",
     "range": 16,
     "damage": 5,
-    "knockback": 2
+    "knockback": 2,
+    "spinUp": 0.8,
+    "tracer": {
+      "color": "#ffd8a0",
+      "width": 0.035,
+      "ttl": 0.05
+    }
   },
-  "recoil": { "impulse": 0.35, "torque": 0.06 },
+  "recoil": {
+    "impulse": 0.35,
+    "torque": 0.06
+  },
   "color": "#8f9bb3"
 }
