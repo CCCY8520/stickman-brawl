@@ -323,7 +323,8 @@ function landingPoints(map: MapDef): Landing[] {
 function cross(map: MapDef, from: Landing, to: Landing, takeoff: number, double: boolean): boolean {
   const world = new PhysicsWorld(map.gravity);
   try {
-    world.buildMap(map);
+    // 通路只看静态平台：动态箱子能被推开，T10 起会真的生成刚体，这里不放进去，免得箱子挡路导致误报
+    world.buildMap({ ...map, dynamic: undefined });
     const fighter = new Fighter(0, world, new EventBus(), [from.x, from.y]);
     const fighters = [fighter];
     const input = emptyInput();
