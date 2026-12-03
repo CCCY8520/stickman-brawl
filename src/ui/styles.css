@@ -460,6 +460,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.sb-result-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--pc, #fff);
+  color: #10131a;
+  font-size: 11px;
+  font-weight: 900;
+}
+
 /* ---------------------------------------------------------------- HUD */
 
 .sb-hud {
@@ -480,7 +489,9 @@
 }
 
 .sb-hud-top {
+  position: relative;
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
@@ -520,6 +531,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.sb-hud-goal {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 215, 106, 0.35);
+  background: rgba(10, 12, 17, 0.72);
+  color: #ffd76a;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .sb-hp {
   height: 10px;
   margin-top: 7px;
@@ -535,6 +563,66 @@
   background: var(--pc, #fff);
   box-shadow: 0 0 12px var(--pc, #fff);
   transition: width 0.12s linear;
+}
+
+.sb-hud-gear {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 16px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #c3cad8;
+}
+
+.sb-hud-weapon-name {
+  font-weight: 700;
+  color: #e8edf6;
+  white-space: nowrap;
+}
+
+.sb-hud-ammo {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-hud-ammo:empty {
+  display: none;
+}
+
+.sb-hud-ammo.is-low {
+  color: #ffb08a;
+  background: rgba(255, 106, 76, 0.22);
+}
+
+.sb-hud-state {
+  display: none;
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.sb-hud-state.is-on {
+  display: inline-block;
+}
+
+.sb-hud-state.is-fall {
+  color: #ffd76a;
+  background: rgba(255, 190, 60, 0.22);
+}
+
+.sb-hud-card.is-dead {
+  opacity: 0.72;
+}
+
+.sb-hud-card.is-dead .sb-hp-fill {
+  filter: grayscale(1);
 }
 
 .sb-banner {
@@ -626,5 +714,11 @@
 
   .sb-hud-card {
     width: 42vw;
+  }
+}
+
+@media (max-width: 520px) {
+  .sb-hud-goal {
+    top: calc(100% + 4px);
   }
 }
