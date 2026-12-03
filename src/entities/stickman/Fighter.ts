@@ -68,8 +68,19 @@ export class Fighter {
     this.aim = { x: this.facing, y: 0 };
   }
 
+  /** 队伍（默认每人一队）；队友之间不互相伤害 */
+  team = 0;
+  /** 显示颜色覆盖（组队模式按队伍配色） */
+  colorOverride: string | null = null;
+  /** Game 注入：判断 attacker 是否是自己的队友 */
+  isAlly: ((attacker: number) => boolean) | null = null;
+
   get color(): string {
-    return PLAYER_COLORS[this.index % PLAYER_COLORS.length];
+    return this.colorOverride ?? PLAYER_COLORS[this.index % PLAYER_COLORS.length];
+  }
+  /** 正在出拳（AI 读取，用来决定格挡） */
+  get punching(): boolean {
+    return this.punchT >= 0;
   }
   get torso(): Body {
     return this.parts.get('torso')!.body;
@@ -340,6 +351,8 @@ export class Fighter {
     source: 'punch' | 'bullet' | 'melee' | 'thrown' | 'explosion' | 'hazard' = 'punch',
   ): void {
     if (!this.alive) return;
+    // 队友伤害关闭（自己炸到自己仍然算）
+    if (attacker >= 0 && attacker !== this.index && this.isAlly?.(attacker)) return;
     // blocking works if attacker is in front
     const fromFront = Math.sign(at.x - this.position.x) === this.facing;
     const blocked = this.blocking && fromFront && source !== 'explosion' && source !== 'hazard';

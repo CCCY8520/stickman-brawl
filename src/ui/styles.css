@@ -722,3 +722,37 @@
     top: calc(100% + 4px);
   }
 }
+
+/* 标题菜单：模式按钮与电脑难度 */
+.sb-modes {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.sb-levels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.sb-levels:empty {
+  display: none;
+}
+
+.sb-levels-label {
+  margin-right: 4px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+}
+
+/* 3–4 人：卡片缩窄，「先到 N 分」移到卡片下方 */
+.sb-hud-top.is-wide .sb-hud-card {
+  width: clamp(140px, 22vw, 280px);
+}
+
+.sb-hud-top.is-wide .sb-hud-goal {
+  top: calc(100% + 6px);
+}
